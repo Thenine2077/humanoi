@@ -76,6 +76,23 @@ cached_port() {  # cached_port <left|right>
 
 cm_running() { is_running "__node:=$1_controller_manager"; }  # ตัวคุมของแขนนั้น (แยกแขนละโปรเซส)
 
+# arm trim แก้ค่าชดเชยในไฟล์ตอนระบบแขนเปิดอยู่ -> บอร์ดยังใช้ค่าเดิม: ตัวเลขที่ teach / goto ตอนนี้จะคลาดเท่าที่แก้
+# ธงนี้ (ใน container) กัน teach / goto / run จนกว่าบอร์ดตรงกับไฟล์ (arm zero / arm start / recal เช็กผ่าน)
+TRIM_FLAG=/tmp/humanoi_trim_pending_
+trim_ok() { ros rm -f "$TRIM_FLAG$1"; }
+trim_pending() {  # trim_pending [แขน] — พิมพ์ชื่อแขนที่ค้าง (ไม่มี = exit 1)
+  local out
+  out=$(ros sh -c "ls $TRIM_FLAG${1:-}* 2>/dev/null" | sed "s#^$TRIM_FLAG##" | tr '\n' ' ')
+  [ -n "$out" ] && echo "${out% }"
+}
+need_no_trim_pending() {  # need_no_trim_pending [แขน]
+  local p
+  p=$(trim_pending "${1:-}") || return 0
+  echo "✗ ค่าชดเชยศูนย์แขน $p เพิ่งแก้ (arm trim) แต่บอร์ดยังใช้ค่าเดิม — ตัวเลขข้อจะคลาดเท่าที่แก้"
+  echo "  ใช้ค่าใหม่ก่อน: arm off → arm zero <แขน> → arm start"
+  exit 1
+}
+
 stop_arm() {  # stop_arm <left|right> — ปิดเฉพาะตัวคุมแขนนั้น (ปล่อยพอร์ต) · Teensy ถือท่าค้างไว้ แขนไม่ตก อีกแขนทำงานต่อ
   cm_running "$1" || return 0
   for n in "$1_controller_manager" "$1_description_publisher"; do
@@ -141,6 +158,8 @@ help_text() {
    arm dir <left|right> <J1..J6>     ตั้งข้อที่มอเตอร์หมุนกลับด้าน เช่น arm dir right 000010
    arm jog <left|right> <ข้อ> [องศา]   หมุนข้อเดียว ±5° ไม่ต้อง calibrate — เช็กทิศหลังเปลี่ยนมอเตอร์ (ขาแรก = ทางสวิตช์)
    arm zero <left|right>             เขียนค่าชดเชยศูนย์ข้อต่อ (ar_dual/config/zero_trims.yaml) ลงบอร์ด
+   arm trim                          ดูค่าชดเชยศูนย์ข้อต่อทั้งสองแขน
+   arm trim <left|right> <ข้อ> [องศา]  แก้ค่าชดเชยเอง: จัดข้อให้ตรงด้วยระดับน้ำ แล้วสั่ง (อ่านมุมเอง / ใส่มุมที่อ่านได้)
    ! ห้ามถอด/เสียบ USB ของแขนขณะไฟแขนเปิด — ปิดไฟแขนก่อนเสมอ (Pi 5 เคยเสียจากเรื่องนี้)
 
 ## arm แขน | เปิดใช้งานแขน
@@ -371,7 +390,44 @@ EOF
     resolve_ports
     port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
     need_port "$port" "$arm"
-    ros ros2 run ar_dual ar_zero.py "$port" "$arm" --apply
+    ros ros2 run ar_dual ar_zero.py "$port" "$arm" --apply && trim_ok "$arm"
+    ;;
+
+  trim)  # ค่าชดเชยศูนย์ข้อต่อ: ดู / แก้เองจากมุมที่วัดได้ — ar_dual/scripts/ar_trim.py
+    arm=""
+    if [ $# -ge 1 ]; then
+      arm=$(arm_name "$1")
+      if [ -z "$arm" ] || { [ $# -ge 2 ] && ! [[ "$2" =~ ^[1-6]$ ]]; } || [ $# -gt 3 ]; then
+        cat <<'EOF'
+ใช้: arm trim                          ดูค่าชดเชยศูนย์ข้อต่อทั้งสองแขน
+     arm trim <left|right> <ข้อ>          ข้อนั้นตรงจริงอยู่ตอนนี้ (จัดด้วยระดับน้ำใน MoveIt) — อ่านมุมเอง แล้วแก้ค่าชดเชย
+     arm trim <left|right> <ข้อ> <องศา>    พิมพ์มุมที่ระบบแสดงตอนข้อนั้นตรงจริงเอง เช่น arm trim right 5 3.2
+     arm trim <left|right> <ข้อ> =<ค่า>    ตั้งค่าชดเชยข้อนั้นตรงๆ เช่น arm trim right 5 =-17
+EOF
+        exit 1
+      fi
+      shift
+    fi
+    mark=/tmp/humanoi_trim_changed   # ar_trim.py เขียนไฟล์นี้เมื่อแก้ค่าจริง (ดู / ยกเลิก = ไม่มี)
+    ros rm -f "$mark"
+    tty=-i; [ -t 0 ] && tty=-it
+    docker exec $tty -e AR_TRIM_MARK="$mark" "$C" /entrypoint.sh ros2 run ar_dual ar_trim.py ${arm:+"$arm"} "$@" || exit $?
+    ros test -f "$mark" || exit 0
+    ros rm -f "$mark"
+    if is_running ros2_control_node; then
+      ros touch "$TRIM_FLAG$arm"
+      echo "ค่าใหม่ยังไม่อยู่ในบอร์ด — ระบบแขนที่เปิดอยู่ยังใช้ค่าเดิม (teach / goto / run ถูกกันไว้จนกว่าจะทำ):"
+      echo "  arm off  →  arm zero $arm  →  arm start   (แล้วเปิด arm moveit ใหม่ — ลิมิตใน MoveIt เลื่อนตามค่าใหม่)"
+    else
+      resolve_ports
+      port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
+      if [ -z "$port" ]; then
+        ros touch "$TRIM_FLAG$arm"
+        echo "หาบอร์ดแขน $arm ไม่เจอ (ไฟแขนปิด?) — เปิดไฟแขนแล้ว: arm zero $arm"; exit 1
+      fi
+      ros ros2 run ar_dual ar_zero.py "$port" "$arm" --apply && trim_ok "$arm" \
+        && echo "เขียนลงบอร์ดแล้ว — เปิดระบบ: arm start (ไม่ต้อง calibrate ใหม่)"
+    fi
     ;;
 
   calibrate)
@@ -423,8 +479,8 @@ EOF
     [ "$left_hw" = real ] && need_port "$LEFT_TEENSY" ซ้าย
     [ "$right_hw" = real ] && need_port "$RIGHT_TEENSY" ขวา
     # ค่าชดเชยศูนย์ในบอร์ดต้องตรงกับไฟล์ ไม่งั้นท่าที่สอนไว้จะไปผิดที่ (เช่นแฟลชบอร์ดใหม่แล้วลืม arm zero)
-    [ "$left_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$LEFT_TEENSY" left || exit 1; }
-    [ "$right_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$RIGHT_TEENSY" right || exit 1; }
+    [ "$left_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$LEFT_TEENSY" left || exit 1; trim_ok left; }
+    [ "$right_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$RIGHT_TEENSY" right || exit 1; trim_ok right; }
     save_ports  # ไว้ให้ arm recal / reconnect ใช้ตอนอีกแขนทำงานอยู่
     echo "เปิดระบบแขน (ซ้าย=$left_hw ${LEFT_TEENSY:+@ $LEFT_TEENSY} · ขวา=$right_hw ${RIGHT_TEENSY:+@ $RIGHT_TEENSY})"
     echo "ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C · แขนต้อง calibrate แล้ว ไม่งั้นตำแหน่งที่ระบบเห็นจะผิด"
@@ -454,6 +510,7 @@ EOF
     fi
     trap - INT
     ros ros2 run ar_dual ar_zero.py "$port" "$arm" || exit 1  # เช็กชื่อบอร์ด + ค่าชดเชยก่อนเปิด
+    trim_ok "$arm"
     echo "เปิดตัวคุมแขน$th @ $port — ปล่อยหน้าต่างนี้เปิดไว้ · Ctrl+C = ปิดเฉพาะแขน$th"
     ros_tty ros2 launch ar_dual arm_hardware.launch.py arm:="$arm" hw:=real port:="$port"
     ;;
@@ -619,6 +676,7 @@ EOF
       target="$1"; what="เล่นโปรแกรม '$1'"
     fi
     need_player
+    need_no_trim_pending
     echo "$what ... (หยุดฉุกเฉิน: arm stop หรือปิดสวิตช์ไฟแขน)"
     ros bash -c "timeout 600 ros2 topic echo /arm/done --once --field data 2>/dev/null & E=\$!; sleep 1.5; \
       ros2 topic pub --once /arm/run std_msgs/msg/String \"{data: '$target'}\" >/dev/null; wait \$E" \
@@ -811,6 +869,7 @@ sys.exit(0 if sys.argv[2] in (d.get("shows") or {}) else 1)' \
   teach)
     arm=$(arm_name "${1:-}")
     [ -n "$arm" ] && [ $# -ge 2 ] || { echo "ใช้: arm teach <left|right> <ชื่อท่า>   (บันทึกท่าปัจจุบันของแขนนั้น)"; exit 1; }
+    need_no_trim_pending "$arm"
     ros ros2 run ar_program teach "$2" --arm "$arm"
     ;;
 
