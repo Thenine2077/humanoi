@@ -242,7 +242,7 @@ EOF
 
   calibrate)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 6 5 4 2 3 1]   (ทีละแขน)"; exit 1; }
+    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 2 6 5 4 3 1]   (ทีละแขน)"; exit 1; }
     shift
     need_ports_free
     resolve_ports

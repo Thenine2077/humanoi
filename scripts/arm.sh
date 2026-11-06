@@ -18,11 +18,12 @@ MEGA=/dev/serial/by-id/usb-Arduino__www.arduino.cc__0042_858303033393517150C0-if
 BASE_PARAMS=/humanoi_ws/install/humanoi_base/share/humanoi_base/config/base.yaml
 # ลำดับข้อต่อตอน calibrate ทุกข้อ (arm calibrate <แขน> / all · arm recal) — ทีละข้อ ข้อที่เสร็จไปท่าหลัง calibrate
 # (ar_dual/config/zero_trims.yaml) ทันทีก่อนข้อถัดไป · ได้จากจำลองการกวาดทุกลำดับในโมเดลแขน+มือ+เสา (6 พ.ย. 2026)
-# จากทุกท่าที่สอนไว้ + ท่าที่ J1 ห้อยตอนตัดไฟ: 6 ก่อน 5 (ขวา: ข้อ 5 พับตอนข้อ 6 ค้างปลาย มือชน link 4)
-# · 2 ก่อน 3 (ซ้าย: ข้อ 3 ไปปลาย +52° ตอนแขนยกเข้าหาตัว มือชนเสา) · 1 สุดท้าย (ภาระ J1 = 100% ของ arm j1-load)
+# จากทุกท่าที่สอนไว้ + ท่าที่ J1 ห้อยตอนตัดไฟ (ไม่ชนเลย) + ท่าสุ่ม 300 ท่า/แขน (ชน 4-5% เทียบ 6 5 4 2 3 1 ที่ 8-9%):
+# 2 ก่อน (ไฟดับตอนแขนยกเข้าหาตัว หมุนข้อมือก่อน มือชนเสา) · 6 ก่อน 5 (ขวา: ข้อ 5 พับตอนข้อ 6 ค้างปลาย มือชน
+# link 4) · 3 หลัง 2 (ข้อ 3 ไปปลาย +52° ตอนแขนยก มือชนเสา) · 1 สุดท้าย (ภาระ J1 = 100% ของ arm j1-load)
 # ห้ามรวมข้อ 5 กับ 6 เป็นกลุ่มเดียว (เลขติดกัน "56" = พร้อมกัน) ตอนติดมือ
-LEFT_CAL_ORDER="6 5 4 2 3 1"
-RIGHT_CAL_ORDER="6 5 4 2 3 1"
+LEFT_CAL_ORDER="2 6 5 4 3 1"
+RIGHT_CAL_ORDER="2 6 5 4 3 1"
 
 ros() { docker exec "$C" /entrypoint.sh "$@"; }          # คำสั่งสั้น ไม่ต้องโต้ตอบ
 ros_tty() { docker exec -it "$C" /entrypoint.sh "$@"; }  # คำสั่งที่เปิดค้าง กด Ctrl+C ได้
@@ -359,7 +360,7 @@ EOF
 
   calibrate)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 6 5 4 2 3 1]   (ทีละแขน)"; exit 1; }
+    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 2 6 5 4 3 1]   (ทีละแขน)"; exit 1; }
     shift
     th=ซ้าย; [ "$arm" = right ] && th=ขวา
     if is_running ros2_control_node; then

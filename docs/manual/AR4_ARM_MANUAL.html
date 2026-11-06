@@ -155,7 +155,7 @@
   <li>ปิดไฟแขน → เสียบ USB ทุกเส้นเข้า Pi → เปิดไฟแขน</li>
   <li><code>arm ports</code> ดูบอร์ด Teensy ทุกตัว: พอร์ต · เฟิร์มแวร์ (<code>seq2</code>) · ชื่อแขน · ข้อที่ตั้งกลับทิศ</li>
   <li><code>arm identify</code> ตั้งชื่อบอร์ด: ข้อ 6 (ข้อมือ) ของแต่ละบอร์ดหมุนไป-กลับ 10° ทีละบอร์ด ดูว่าแขนไหนขยับ แล้วตอบ <code>l</code> = ซ้าย · <code>r</code> = ขวา · <code>a</code> = ขยับอีกที · <code>s</code> = ข้าม จบแล้วขึ้น <code>left=... right=...</code> = ใช้ได้ (ไม่เห็นอะไรขยับ = ไฟแขนปิดอยู่)</li>
-  <li><b>calibrate</b> (หัวข้อ 9) <code>arm calibrate left</code> ทีละขั้นตามลำดับที่ตั้งไว้ (<code>LEFT_CAL_ORDER</code> / <code>RIGHT_CAL_ORDER</code> ใน <code>~/Humanoi/scripts/arm.sh</code> = 6 5 4 2 3 1) ติดมือไว้ได้ กด Enter ทีละขั้น</li>
+  <li><b>calibrate</b> (หัวข้อ 9) <code>arm calibrate left</code> ทีละขั้นตามลำดับที่ตั้งไว้ (<code>LEFT_CAL_ORDER</code> / <code>RIGHT_CAL_ORDER</code> ใน <code>~/Humanoi/scripts/arm.sh</code> = 2 6 5 4 3 1) ติดมือไว้ได้ กด Enter ทีละขั้น</li>
   <li>ข้อไหนขึ้น <code>✗ ... FAIL</code> = มอเตอร์ข้อนั้นหมุนกลับด้าน → <code>arm dir right 000010</code> (ตัวอย่าง: J5 กลับทิศ) แล้ว calibrate ข้อนั้นใหม่</li>
   <li>หลัง calibrate ครั้งแรก แขนอยู่ท่าพัก → <code>arm start</code> แล้วบันทึกท่าพักของแขนที่ยังไม่มี: <code>arm teach right rest</code></li>
 </ol>
@@ -321,7 +321,7 @@
   <tr><th style="width:230px">คำสั่ง</th><th>ทำอะไร</th></tr>
   <tr><td><code>arm calibrate left</code></td><td>ทุกข้อ ทีละขั้นตามลำดับใน <code>LEFT_CAL_ORDER</code> (= <code>all</code>) — แต่ละข้อหาสวิตช์ → ถอย → ไปท่าหลัง calibrate ทันที แล้วรอ Enter ก่อนข้อถัดไป · ติดมือไว้ได้</td></tr>
   <tr><td><code>arm calibrate left 1</code></td><td>ข้อเดียว (เช่นข้อที่รูด)</td></tr>
-  <tr><td><code>arm calibrate left 6 5 4 2 3 1</code></td><td>ทีละข้อตามลำดับที่ใส่เอง</td></tr>
+  <tr><td><code>arm calibrate left 2 6 5 4 3 1</code></td><td>ทีละข้อตามลำดับที่ใส่เอง</td></tr>
   <tr><td><code>arm calibrate left 456 123</code></td><td>กลุ่มละหลายข้อพร้อมกัน — ห้ามรวมข้อ 5 กับ 6 ตอนติดมือ</td></tr>
 </table>
 <h3>อ่านผลระหว่าง calibrate</h3>
@@ -386,7 +386,7 @@ ros2 run ar_dual ar_ports.py                 # พิมพ์ left=&lt;พอ�
 ros2 run ar_dual ar_ports.py --identify
 ros2 run ar_dual ar_ports.py --dir &lt;พอร์ต&gt; 000010
 # calibrate (ทีละแขน)
-ros2 run ar_dual ar_calibrate.py &lt;พอร์ตแขน&gt; --arm left --step 6 5 4 2 3 1
+ros2 run ar_dual ar_calibrate.py &lt;พอร์ตแขน&gt; --arm left --step 2 6 5 4 3 1
 # เปิดระบบสองแขน (left_hw/right_hw = real | mock)
 ros2 launch ar_dual dual_hardware.launch.py left_port:=&lt;พอร์ตซ้าย&gt; right_port:=&lt;พอร์ตขวา&gt; left_hw:=real right_hw:=real
 # ตัวเล่นโปรแกรม
