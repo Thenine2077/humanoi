@@ -239,6 +239,19 @@ EOF
     need_port "$port" "$arm"
     winpy "$PORTS_PY" --dir "$port" "$2"
     ;;
+  jog)  # หมุนข้อเดียวไป-กลับ ไม่ต้อง calibrate — เช็กทิศมอเตอร์หลังเปลี่ยนมอเตอร์/ไดรเวอร์
+    arm=$(arm_name "${1:-}")
+    [ -n "$arm" ] && [[ "${2:-}" =~ ^[1-6]$ ]] || { cat <<'EOF'
+ใช้: arm jog <left|right> <ข้อ 1-6> [องศา=5] [รอบ=1]   หมุนข้อนั้นไปทางสวิตช์ -> กลับ -> อีกทาง -> กลับ
+  ไม่ต้อง calibrate ก่อน · ขาแรกต้องหมุนเข้าหาสวิตช์ ถ้าหมุนหนี = มอเตอร์กลับทิศ ห้าม calibrate (แก้: arm dir)
+EOF
+      exit 1; }
+    need_ports_free
+    resolve_ports
+    port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
+    need_port "$port" "$arm"
+    winpy "$PORTS_PY" --jog "$port" "$2" "${3:-5}" "${4:-1}"
+    ;;
 
   calibrate)
     arm=$(arm_name "${1:-}")
@@ -493,6 +506,7 @@ left = แขน 1 (ซ้ายเมื่อมองจากตัวหุ
    arm identify <left|right>   หมุนข้อ 6 ของแขนชื่อนั้น เช็กว่าชื่อตรงกับแขนจริง
    arm name <COMx> <left|right>    ตั้งชื่อแขนให้บอร์ดตรงๆ
    arm dir <left|right> <J1..J6>   ตั้งข้อที่มอเตอร์หมุนกลับด้าน เช่น arm dir right 000010
+   arm jog <left|right> <ข้อ> [องศา]  หมุนข้อเดียว ±5° ไม่ต้อง calibrate — เช็กทิศหลังเปลี่ยนมอเตอร์
    ห้ามถอด/เสียบ USB ของแขนขณะไฟแขนเปิด — ปิดไฟแขนก่อนเสมอ
 
  เริ่มใช้งาน (คำสั่งที่เปิดค้าง ให้ใช้หน้าต่างละคำสั่ง)

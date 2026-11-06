@@ -139,6 +139,7 @@ help_text() {
    arm identify <left|right>         หมุนข้อ 6 ของแขนชื่อนั้น เช็กว่าชื่อตรงกับแขนจริง
    arm name <พอร์ต> <left|right>      ตั้งชื่อแขนให้บอร์ดตรงๆ (ถ้ารู้พอร์ตอยู่แล้ว)
    arm dir <left|right> <J1..J6>     ตั้งข้อที่มอเตอร์หมุนกลับด้าน เช่น arm dir right 000010
+   arm jog <left|right> <ข้อ> [องศา]   หมุนข้อเดียว ±5° ไม่ต้อง calibrate — เช็กทิศหลังเปลี่ยนมอเตอร์ (ขาแรก = ทางสวิตช์)
    arm zero <left|right>             เขียนค่าชดเชยศูนย์ข้อต่อ (ar_dual/config/zero_trims.yaml) ลงบอร์ด
    ! ห้ามถอด/เสียบ USB ของแขนขณะไฟแขนเปิด — ปิดไฟแขนก่อนเสมอ (Pi 5 เคยเสียจากเรื่องนี้)
 
@@ -346,6 +347,21 @@ EOF
     port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
     need_port "$port" "$arm"
     ros ros2 run ar_dual ar_ports.py --dir "$port" "$2"
+    ;;
+
+  jog)  # หมุนข้อเดียวไป-กลับ ไม่ต้อง calibrate — เช็กทิศมอเตอร์หลังเปลี่ยนมอเตอร์/ไดรเวอร์ (ar_ports.py --jog)
+    arm=$(arm_name "${1:-}")
+    [ -n "$arm" ] && [[ "${2:-}" =~ ^[1-6]$ ]] || { cat <<'EOF'
+ใช้: arm jog <left|right> <ข้อ 1-6> [องศา=5] [รอบ=1]   หมุนข้อนั้นไปทางสวิตช์ -> กลับ -> อีกทาง -> กลับ
+  ไม่ต้อง calibrate ก่อน · ขาแรกต้องหมุนเข้าหาสวิตช์ ถ้าหมุนหนี = มอเตอร์กลับทิศ ห้าม calibrate (แก้: arm dir)
+  เช่น  arm jog right 1   = J1 แขนขวา ±5° (หลังเปลี่ยนมอเตอร์ J1)
+EOF
+      exit 1; }
+    need_no_system
+    resolve_ports
+    port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
+    need_port "$port" "$arm"
+    ros_tty ros2 run ar_dual ar_ports.py --jog "$port" "$2" "${3:-5}" "${4:-1}"
     ;;
 
   zero)  # เขียนค่าชดเชยศูนย์ข้อต่อ (ar_dual/config/zero_trims.yaml) ลงบอร์ด — เฟิร์มแวร์ AR4_ROS2_seq v3
