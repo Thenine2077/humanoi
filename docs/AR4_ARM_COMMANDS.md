@@ -420,7 +420,8 @@ arm run pick2
 ```
 
 The pose file on the PC (`ar4\ar4_ws\src\ar_program\config\programs.yaml`) is a different file from the one on the Pi —
-`scripts/sync_to_pi.sh` overwrites the Pi's file (backed up as `programs.yaml.bak`); if you taught poses on the Pi, pull them back to the PC first
+`scripts/sync_to_pi.sh` won't overwrite the Pi's file once poses were taught there — it lists it instead; bring it back with
+`bash scripts/pull_site_data.sh`, commit, then sync (details: docs/PI_DOCKER.md)
 
 Old-style sim (without `arm`): double-click `C:\Users\User\Desktop\ar4\run_dual_sim.bat` — it opens 3 windows for you
 

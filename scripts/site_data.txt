@@ -1,0 +1,24 @@
+# Site data: files the robot writes or that get tuned on the robot (teach, calibrate, hand-eye, routes...).
+# Paths are relative to ~/Humanoi on the Pi. On the PC, ros2_ws/src/ar_* lives in the ar4 repo (../ar4/ar4_ws/src/ar_*).
+#
+# Used by:
+#   scripts/sync_to_pi.sh        never overwrites one of these if it was changed on the Pi since the last sync
+#   scripts/pull_site_data.sh    copies them from the Pi back into the repos (then commit them)
+#   arm backup / arm report      snapshot them on the Pi
+#
+# Add a line here whenever a new command starts saving a file on the robot.
+ros2_ws/src/ar_program/config/programs.yaml
+ros2_ws/src/ar_dual/config/zero_trims.yaml
+ros2_ws/src/humanoi_games/config/hand_boards.yaml
+ros2_ws/src/humanoi_games/config/hand_side
+ros2_ws/src/humanoi_games/config/middle_pos.json
+ros2_ws/src/humanoi_games/config/middle_pos_left.json
+ros2_ws/src/humanoi_description/config/camera_to_left_arm.yaml
+ros2_ws/src/humanoi_description/config/tray_grasp_left.yaml
+ros2_ws/src/humanoi_description/config/tray_teach_left.captures.npz
+ros2_ws/src/humanoi_description/config/astra_color.yaml
+ros2_ws/src/humanoi_base/config/base.yaml
+ros2_ws/src/humanoi_base/config/lidar_mount.yaml
+ros2_ws/src/humanoi_mission/config/routes.yaml
+ros2_ws/src/humanoi_mission/config/shows.yaml
+ros2_ws/src/humanoi_mission/config/missions.yaml

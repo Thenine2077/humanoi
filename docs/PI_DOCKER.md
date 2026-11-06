@@ -29,9 +29,24 @@ ros2 topic list
 ## Edit code on the PC, then send it to the Pi
 
 ```bash
-bash scripts/sync_to_pi.sh                       # on the PC (Git Bash / WSL)
+bash scripts/sync_to_pi.sh --dry-run             # on the PC (Git Bash / WSL): what would change, nothing sent
+bash scripts/sync_to_pi.sh                       # send
 ssh eitlaser@EIT-Raspberry-Pi-5.local 'docker exec humanoi_ros /entrypoint.sh bash -c "cd /humanoi_ws && colcon build --symlink-install"'
 ```
+
+**Robot data is protected.** Files written or tuned on the robot — taught poses, zero trims, hand and camera
+calibration, routes (list: `scripts/site_data.txt`) — are never overwritten if they changed on the Pi since the last sync.
+The sync lists them instead. Bring them back to the PC and commit, then sync again:
+
+```bash
+bash scripts/pull_site_data.sh                   # Pi -> PC (Humanoi + ../ar4), then git diff / commit
+bash scripts/sync_to_pi.sh --push-data           # only if the PC copy should win (Pi copies saved in ~/Humanoi/backups/sync-*)
+```
+
+- The sync writes `~/Humanoi/DEPLOYED_VERSION` (commit of both repos) — `arm status` / `arm check` show it
+- On the Pi: `arm backup` = snapshot of those files (`~/Humanoi/backups/site-*.tar.gz`) · `arm report "what happened"` =
+  one file with check, status, logs, tmux windows and robot data, to copy to the PC when something goes wrong
+- Tests: `python tools/site_data_test/test_site_data.py`
 
 ## Driving the real base from ROS (Mega plugged into the Pi)
 
