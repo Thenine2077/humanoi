@@ -16,10 +16,13 @@ RIGHT_TEENSY="${RIGHT_TEENSY:-}"
 MEGA=/dev/serial/by-id/usb-Arduino__www.arduino.cc__0042_858303033393517150C0-if00
 # ค่าฐานล้อของ relay_bridge (encoder_map/signs, ขนาดล้อ) — arm wheel-check บันทึกลงไฟล์นี้
 BASE_PARAMS=/humanoi_ws/install/humanoi_base/share/humanoi_base/config/base.yaml
-# ลำดับข้อต่อตอน calibrate (เฟิร์มแวร์ AR4_ROS2_seq เลือกข้อได้) — ว่าง = ต้องใส่เองทุกครั้ง
-# ตั้งหลังไล่ลองทีละข้อแล้วว่ามือที่ติดปลายแขนไม่ชน เช่น "6 5 4 1 2 3" (เลขติดกัน เช่น "456" = พร้อมกัน)
-LEFT_CAL_ORDER=""
-RIGHT_CAL_ORDER=""
+# ลำดับข้อต่อตอน calibrate ทุกข้อ (arm calibrate <แขน> / all · arm recal) — ทีละข้อ ข้อที่เสร็จไปท่าหลัง calibrate
+# (ar_dual/config/zero_trims.yaml) ทันทีก่อนข้อถัดไป · ได้จากจำลองการกวาดทุกลำดับในโมเดลแขน+มือ+เสา (6 พ.ย. 2026)
+# จากทุกท่าที่สอนไว้ + ท่าที่ J1 ห้อยตอนตัดไฟ: 6 ก่อน 5 (ขวา: ข้อ 5 พับตอนข้อ 6 ค้างปลาย มือชน link 4)
+# · 2 ก่อน 3 (ซ้าย: ข้อ 3 ไปปลาย +52° ตอนแขนยกเข้าหาตัว มือชนเสา) · 1 สุดท้าย (ภาระ J1 = 100% ของ arm j1-load)
+# ห้ามรวมข้อ 5 กับ 6 เป็นกลุ่มเดียว (เลขติดกัน "56" = พร้อมกัน) ตอนติดมือ
+LEFT_CAL_ORDER="6 5 4 2 3 1"
+RIGHT_CAL_ORDER="6 5 4 2 3 1"
 
 ros() { docker exec "$C" /entrypoint.sh "$@"; }          # คำสั่งสั้น ไม่ต้องโต้ตอบ
 ros_tty() { docker exec -it "$C" /entrypoint.sh "$@"; }  # คำสั่งที่เปิดค้าง กด Ctrl+C ได้
@@ -140,7 +143,7 @@ help_text() {
 
 ## arm แขน | เปิดใช้งานแขน
    arm status                        ดูว่าอะไรเปิดอยู่บ้าง
-   arm calibrate <left|right> [ข้อ...]  calibrate ทีละข้อตามลำดับ เช่น 6 5 4 1 2 3 (all = พร้อมกัน)
+   arm calibrate <left|right> [ข้อ...]  ทุกข้อทีละขั้น (กด Enter ทีละข้อ ติดมือไว้ได้) · ใส่ข้อ = เฉพาะข้อนั้น เช่น 1
                                      ต้องทำหลังปิดไฟแขน / ถอด USB / แขนชน / สายพานรูด
    arm start [left|right]            เปิดระบบแขน (เปิดค้าง) ไม่ใส่ = สองแขน
    arm player [speed] [nohand]       ตัวเล่นโปรแกรม + ตัวคุมมือ (เปิดค้าง) ค่าเริ่ม 0.19 · nohand = ไม่ต่อมือจริง
@@ -356,7 +359,7 @@ EOF
 
   calibrate)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [ลำดับข้อ เช่น 6 5 4 1 2 3 | all]   (ทีละแขน)"; exit 1; }
+    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 6 5 4 2 3 1]   (ทีละแขน)"; exit 1; }
     shift
     th=ซ้าย; [ "$arm" = right ] && th=ขวา
     if is_running ros2_control_node; then
@@ -372,31 +375,21 @@ EOF
       port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
     fi
     order=("$@")
-    if [ ${#order[@]} -eq 0 ]; then  # ลำดับที่ใช้ได้แล้วของแต่ละแขน (ตั้งหลังไล่ลองทีละข้อว่ามือไม่ชน)
+    if [ ${#order[@]} -eq 0 ] || [ "${order[*]}" = all ]; then  # ทุกข้อ = ลำดับที่เช็กแล้วว่ามือไม่ชน
       default=$LEFT_CAL_ORDER; [ "$arm" = right ] && default=$RIGHT_CAL_ORDER
-      if [ -z "$default" ]; then
-        cat <<EOF
-ยังไม่ได้ตั้งลำดับ calibrate ของแขน$th — ใส่ลำดับข้อเอง เช่น
-  arm calibrate $arm 5            ข้อเดียว (ไล่ลองทีละข้อว่าข้อไหนพามือไปชน)
-  arm calibrate $arm 6 5 4 1 2 3  ทีละข้อตามลำดับ
-  arm calibrate $arm all          6 ข้อพร้อมกันแบบต้นฉบับ (มือที่ติดปลายแขนอาจชน)
-ได้ลำดับที่ปลอดภัยแล้ว ตั้งเป็นค่าเริ่มได้ที่ LEFT_CAL_ORDER / RIGHT_CAL_ORDER ใน scripts/arm.sh
-EOF
-        exit 1
-      fi
       read -r -a order <<< "$default"
     fi
     need_port "$port" "$th"
     cat <<EOF
-=== CALIBRATE แขน$th — ลำดับ: ${order[*]} ===
- • แต่ละข้อหมุนไปชนสวิตช์ ถอยออก แล้วกลับท่าพัก ก่อนไปข้อถัดไป (ข้อที่ไม่ได้ทำไม่ขยับ)
+=== CALIBRATE แขน$th — ลำดับ: ${order[*]} (ทีละขั้น หยุดรอ Enter ก่อนทุกขั้น) ===
+ • แต่ละข้อวิ่งไปชนสวิตช์ ถอยออก แล้วไปท่าหลัง calibrate (ar_dual/config/zero_trims.yaml) ทันที
+   ก่อนข้อถัดไปหมุน — ข้อมือตรงก่อนหมุนข้อ 4 มือจึงไม่กวาดเข้าหาตัวแขน · ข้อที่ไม่ได้ทำไม่ขยับ
  • ดูให้แน่ใจว่าแขนที่ขยับคือแขน$th (ครั้งแรกหลังย้ายสาย) — ไม่ใช่ หรือมือจะชน ให้ปิดไฟแขนทันที
  • รอบแขนต้องโล่ง สาย USB หย่อนพ้นรัศมีแขน (J1 หมุนไปถึง −170°) อีกแขนต้องไม่อยู่ในทาง
+ • Ctrl+C ตอนรอ Enter = หยุดก่อนขั้นนั้น · ระหว่างข้อกำลังหมุน Ctrl+C หยุดแขนไม่ได้ ต้องปิดไฟแขน
  • ถ้า USB หลุดกลางทางไม่เป็นไร — แขนทำต่อเอง โปรแกรมจะรอจนเสร็จ
- • เสร็จแล้วข้อที่ตั้งไว้ใน ar_dual/config/zero_trims.yaml (after_calibrate) หมุนต่อไปท่านั้น เช่นข้อ 5 ตรง
 EOF
-    read -r -p "พร้อมแล้วกด Enter (ยกเลิกกด Ctrl+C) " _
-    ros_tty ros2 run ar_dual ar_calibrate.py "$port" --arm "$arm" "${order[@]}" \
+    ros_tty ros2 run ar_dual ar_calibrate.py "$port" --arm "$arm" --step "${order[@]}" \
       && echo "เสร็จแล้ว — calibrate ข้ออื่น/อีกแขน หรือเปิดระบบ: arm start"
     ;;
 
@@ -426,7 +419,7 @@ EOF
 
   recal|reconnect)  # แขนเดียว: ปิดตัวคุมแขนนั้น -> (recal = คาลิเบรต) -> เปิดตัวคุมแขนนั้นใหม่ในหน้าต่างนี้ · อีกแขนทำงานต่อ
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm $cmd <left|right>$([ "$cmd" = recal ] && echo ' [ลำดับข้อ | all]')"; exit 1; }
+    [ -n "$arm" ] || { echo "ใช้: arm $cmd <left|right>$([ "$cmd" = recal ] && echo ' [all | ข้อ เช่น 1]')"; exit 1; }
     shift
     th=ซ้าย; [ "$arm" = right ] && th=ขวา
     if ! is_running "lib/joint_state_publisher/joint_state_publisher"; then
@@ -434,10 +427,6 @@ EOF
     fi
     port=$(cached_port "$arm")
     need_port "$port" "$th"
-    default=$LEFT_CAL_ORDER; [ "$arm" = right ] && default=$RIGHT_CAL_ORDER
-    if [ "$cmd" = recal ] && [ $# -eq 0 ] && [ -z "$default" ]; then  # เช็กก่อนปิดตัวคุม ไม่งั้นแขนค้างปิด
-      echo "ใส่ข้อที่จะ calibrate ด้วย เช่น  arm recal $arm all  (ทุกข้อ) · arm recal $arm 1  (เฉพาะข้อ 1)"; exit 1
-    fi
     if is_running "lib/ar_program/arm_program"; then
       echo "หมายเหตุ: ตัวเล่นโปรแกรมเปิดอยู่ — โปรแกรมที่สั่งแขน$th จะล้มจนกว่าแขนจะกลับมา (แขนอื่นใช้ได้ปกติ)"
     fi

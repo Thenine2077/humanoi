@@ -152,39 +152,48 @@
 
 <p>ถ้าไม่ได้เกิดเรื่องเหล่านี้ ข้ามไป <code>arm start</code> ได้เลย <code>arm calibrate</code> ใช้ตอนระบบแขนปิดอยู่ ถ้าระบบเปิดอยู่และมีปัญหาแค่แขนเดียว ให้ใช้ <code>arm recal</code> ในหัวข้อ "เมื่อแขนข้างเดียวมีปัญหา"</p>
 
-<h3>ทำไมต้องเลือกลำดับข้อ</h3>
+<h3>ทำไมต้องทีละข้อ และทำไมลำดับนี้</h3>
 
-<p>เฟิร์มแวร์ต้นฉบับของ AR4 calibrate ทั้งหกข้อพร้อมกัน แต่แขนของ Humanoi มีมือติดอยู่ที่ปลาย ถ้าหลายข้อหมุนพร้อมกันมืออาจไปชนแขนหรือตัวหุ่น เฟิร์มแวร์ที่ใช้ (AR4_ROS2_seq) จึงให้เลือก calibrate ทีละข้อตามลำดับที่ปลอดภัย ลำดับตัวอย่างที่ใช้ในคู่มือคือ <code>6 5 4 1 2 3</code> คือเริ่มจากข้อมือก่อน แล้วไล่ไป J1 J2 J3</p>
+<p>เฟิร์มแวร์ต้นฉบับของ AR4 calibrate ทั้งหกข้อพร้อมกัน แต่แขนของ Humanoi มีมือติดอยู่ที่ปลาย ถ้าหลายข้อหมุนพร้อมกัน ข้อ 5 กับข้อ 6 จะถึงปลายสวิตช์ในเวลาใกล้กัน มือพับเข้าหาแขนตัวเองแล้วชน เฟิร์มแวร์ที่ใช้ (AR4_ROS2_seq) จึงให้ calibrate ทีละข้อ และหลัง calibrate แต่ละข้อ ระบบจะหมุนข้อนั้นไปท่าหลัง calibrate (เช่นข้อมือตรง 0°) <b>ทันที</b> ก่อนข้อถัดไปเริ่มหมุน</p>
 
-<p>ลำดับเริ่มต้นของแต่ละแขนตั้งได้ที่ตัวแปร <code>LEFT_CAL_ORDER</code> และ <code>RIGHT_CAL_ORDER</code> ใน <code>~/Humanoi/scripts/arm.sh</code> ถ้าตั้งไว้ สั่งแค่ <code>arm calibrate left</code> ก็จะใช้ลำดับนั้น ถ้ายังว่าง ระบบจะไม่ขยับแขนและบอกให้ใส่ลำดับเอง <span class="todo">ต้องเช็ก: ใน arm.sh ปัจจุบัน LEFT_CAL_ORDER และ RIGHT_CAL_ORDER ยังเป็นค่าว่าง ("") จึงต้องพิมพ์ลำดับเองทุกครั้ง — ยืนยันว่า 6 5 4 1 2 3 เป็นลำดับที่ปลอดภัยของทั้งสองแขน หรือตั้งค่าลงใน arm.sh ก่อนพิมพ์คู่มือ</span></p>
+<p>ลำดับที่ตั้งไว้ของทั้งสองแขนคือ <code>6 5 4 2 3 1</code> (ตัวแปร <code>LEFT_CAL_ORDER</code> และ <code>RIGHT_CAL_ORDER</code> ใน <code>~/Humanoi/scripts/arm.sh</code>) ได้จากการจำลองการกวาดของแต่ละข้อในโมเดลแขน มือ และเสา โดยเริ่มจากทุกท่าที่สอนไว้ รวมถึงท่าที่ J1 ห้อยลงตอนตัดไฟ เหตุผลของแต่ละช่วงคือ</p>
+
+<ul>
+<li><b>ข้อ 6 ก่อนข้อ 5</b> ข้อ 5 ของแขนขวาพับไปทางสวิตช์ ถ้าข้อ 6 ค้างอยู่ปลาย (เช่นท่า cal1 / cal2 ที่ J6 = 170°) มือจะชนตัวแขน</li>
+<li><b>ข้อมือตรงทันที</b> ถ้าข้อ 5 ค้างที่ท่าพักของเฟิร์มแวร์ (งอประมาณ 52°) ตอนข้อ 4 หมุน มือจะกวาดไปชนฐานแขนหรือเสา</li>
+<li><b>ข้อ 2 ก่อนข้อ 3</b> จากท่าที่ยกแขนเข้าหาตัว (move_readyP3, helloL2, cam_ca1) ข้อ 3 วิ่งไปปลาย +52° แล้วมือชนเสา</li>
+<li><b>ข้อ 1 สุดท้าย</b> ตอนนั้นข้ออื่นตรงหมดแล้ว แขนยื่นออกจากแกน J1 น้อยที่สุด ภาระ J1 ตอนกวาดจึงเท่ากับค่า 100% ที่ <code>arm j1-load</code> ใช้เทียบ</li>
+</ul>
+
+<p>โมเดลเป็นค่าประมาณ (มือเป็นกล่องสามก้อน เสาเป็นกล่อง) ครั้งแรกให้ดูทีละขั้น ถ้าขั้นไหนเข้าใกล้กว่าที่คิดให้กด <kbd>Ctrl</kbd>+<kbd>C</kbd> ตอนรอ Enter แล้วแจ้งว่าเป็นขั้นไหน</p>
 
 <h3>สั่ง calibrate</h3>
 
 <p>calibrate ทีละแขนเสมอ รูปแบบที่ใช้บ่อยที่สุดคือ</p>
 
-<pre class="cmd">arm calibrate left 6 5 4 1 2 3</pre>
+<pre class="cmd">arm calibrate left</pre>
 
 <p>ตัวเลขลำดับเขียนได้หลายแบบ ตามตารางนี้</p>
 
 <table><thead><tr><th>คำสั่ง</th><th>ทำอะไร</th></tr></thead><tbody>
-<tr><td><code>arm calibrate left</code></td><td>ใช้ลำดับที่ตั้งไว้ใน <code>LEFT_CAL_ORDER</code> (ยังไม่ตั้ง = ต้องใส่ลำดับเอง)</td></tr>
-<tr><td><code>arm calibrate left 5</code></td><td>ข้อเดียว ใช้ไล่ดูว่าข้อไหนพามือไปชน</td></tr>
-<tr><td><code>arm calibrate left 6 5 4 1 2 3</code></td><td>ทีละข้อตามลำดับ แต่ละข้อหาสวิตช์ ถอย กลับท่าพัก แล้วจึงไปข้อถัดไป</td></tr>
-<tr><td><code>arm calibrate left 456 123</code></td><td>เลขที่เขียนติดกันคือกลุ่มที่หมุนพร้อมกัน</td></tr>
-<tr><td><code>arm calibrate left all</code></td><td>ทั้งหกข้อพร้อมกันแบบต้นฉบับ มือที่ติดปลายแขนอาจชน</td></tr>
+<tr><td><code>arm calibrate left</code></td><td>ทุกข้อ ทีละขั้นตามลำดับใน <code>LEFT_CAL_ORDER</code> ติดมือไว้ได้ (เหมือน <code>arm calibrate left all</code>)</td></tr>
+<tr><td><code>arm calibrate left 1</code></td><td>ข้อเดียว เช่นข้อที่สายพานรูด</td></tr>
+<tr><td><code>arm calibrate left 6 5 4 2 3 1</code></td><td>ทีละข้อตามลำดับที่ใส่เอง</td></tr>
+<tr><td><code>arm calibrate left 456 123</code></td><td>เลขที่เขียนติดกันคือกลุ่มที่หมุนพร้อมกัน ห้ามรวมข้อ 5 กับ 6 ตอนติดมือ</td></tr>
 </tbody></table>
 
-<p>แต่ละข้อใส่ในลำดับได้ครั้งเดียว ข้อที่ไม่ได้ใส่จะไม่ถูก calibrate ในรอบนั้น ระบบจะแจ้งว่าข้อไหนยังไม่ได้ทำ ถ้าเพิ่งเปิดไฟแขน ต้อง calibrate ให้ครบทั้งหกข้อก่อนใช้งาน</p>
+<p>แต่ละข้อใส่ในลำดับได้ครั้งเดียว ข้อที่ไม่ได้ใส่จะไม่ถูก calibrate ในรอบนั้น ระบบจะแจ้งว่าข้อไหนยังไม่ได้ทำ ถ้าเพิ่งเปิดไฟแขน ต้อง calibrate ให้ครบทั้งหกข้อก่อนใช้งาน ระหว่างนั้นอย่าสั่ง <code>arm goto</code> หรือ <code>arm run</code> กับแขนนั้น เพราะตัวเลขของข้อที่ยังไม่ calibrate ไม่ใช่ตำแหน่งจริง (MoveIt จะไม่ยอมวางแผนเองถ้าข้อไหนหลุดช่วง แต่คำสั่งตรงไม่เช็ก)</p>
 
 <h3>ขั้นตอน</h3>
 
 <ol class="steps">
 <li>สั่ง <code>arm status</code> บรรทัด "ระบบสองแขน" ต้องเป็น ✗ (ปิดอยู่)</li>
 <li>เคลียร์พื้นที่รอบแขน จัดสาย USB ให้หย่อนพ้นรัศมีแขน และให้อีกแขนอยู่พ้นทาง</li>
-<li>สั่ง <code>arm calibrate left 6 5 4 1 2 3</code> ระบบแสดงลำดับและคำเตือน อ่านให้ครบแล้วกด <kbd>Enter</kbd> (ถ้าจะยกเลิกกด <kbd>Ctrl</kbd>+<kbd>C</kbd>)</li>
-<li>มองแขนตลอดเวลา ถ้าแขนที่ขยับไม่ใช่แขนที่สั่ง หรือมือกำลังจะชน ให้ปิดไฟแขนทันที</li>
-<li>รอจนขึ้น <code>calibrate ครบตามที่สั่งแล้ว</code> ตามด้วยข้อต่อหมุนไปท่าหลัง calibrate และบรรทัด <code>เสร็จแล้ว — calibrate ข้ออื่น/อีกแขน หรือเปิดระบบ: arm start</code> คำสั่งจบเอง ไม่ต้องกด <kbd>Ctrl</kbd>+<kbd>C</kbd></li>
-<li>ทำซ้ำกับแขนขวา <code>arm calibrate right 6 5 4 1 2 3</code></li>
+<li>สั่ง <code>arm calibrate left</code> ระบบแสดงลำดับและคำเตือน แล้วเริ่มขั้นที่ 1</li>
+<li>แต่ละขั้นระบบบอกว่าข้อไหนจะวิ่งหาสวิตช์ไปทางกี่องศา แล้วกลับมาที่กี่องศา ดูว่าทางนั้นโล่งแล้วกด <kbd>Enter</kbd> (จะหยุดตรงนั้นกด <kbd>Ctrl</kbd>+<kbd>C</kbd> แขนไม่ขยับต่อ)</li>
+<li>มองแขนตลอดเวลา ถ้าแขนที่ขยับไม่ใช่แขนที่สั่ง หรือมือกำลังจะชน ให้ปิดไฟแขนทันที (ระหว่างข้อกำลังหมุน <kbd>Ctrl</kbd>+<kbd>C</kbd> หยุดแขนไม่ได้)</li>
+<li>ครบทุกขั้นจะขึ้น <code>calibrate ครบตามที่สั่งแล้ว</code> และ <code>เสร็จแล้ว — calibrate ข้ออื่น/อีกแขน หรือเปิดระบบ: arm start</code> คำสั่งจบเอง</li>
+<li>ทำซ้ำกับแขนขวา <code>arm calibrate right</code></li>
 </ol>
 
 <figure class="ph" data-kind="photo"><img src="img/arm-calibrate-limit-switch.jpg" alt=""><figcaption>ลิมิตสวิตช์ของข้อต่อ จุดอ้างอิงตอน calibrate</figcaption><div class="ph-note">ถ่าย: ลิมิตสวิตช์ของข้อต่อหนึ่งข้อ (เช่น J1 ที่โคนแขน) ระยะใกล้ ชี้ให้เห็นตัวสวิตช์และชิ้นส่วนที่หมุนมากดสวิตช์ ติดป้าย "ลิมิตสวิตช์ J1" ถ้าทำได้ ถ่ายอีกภาพของ J6 ด้วย</div></figure>
@@ -203,7 +212,7 @@
 <tr><td><code>✗ บอร์ดที่ ... ชื่อ '...' ไม่ใช่แขน ...</code></td><td>บอร์ดที่พอร์ตนั้นไม่ใช่แขนที่สั่ง ระบบจึงไม่ขยับ</td><td><code>arm ports</code> ตอนระบบแขนปิด แล้วเช็กชื่อ</td></tr>
 </tbody></table>
 
-<figure class="ph" data-kind="screenshot"><img src="img/arm-calibrate-output.jpg" alt=""><figcaption>หน้าจอระหว่าง calibrate แขนซ้ายจนจบ</figcaption><div class="ph-note">จับภาพหน้าจอ: Terminal หลังสั่ง arm calibrate left 6 5 4 1 2 3 จนจบ ให้เห็นกล่องคำเตือน "=== CALIBRATE แขนซ้าย — ลำดับ: 6 5 4 1 2 3 ===" บรรทัด "พร้อมแล้วกด Enter" บรรทัด ✓ J.. เจอสวิตช์แล้ว ครบหกข้อ บรรทัด "calibrate ครบตามที่สั่งแล้ว" บรรทัด → ข้อ .. ไป ... และบรรทัด "เสร็จแล้ว — ..." (ตัดเป็นสองภาพได้ถ้ายาว)</div></figure>
+<figure class="ph" data-kind="screenshot"><img src="img/arm-calibrate-output.jpg" alt=""><figcaption>หน้าจอระหว่าง calibrate แขนซ้ายจนจบ</figcaption><div class="ph-note">จับภาพหน้าจอ: Terminal หลังสั่ง arm calibrate left จนจบ ให้เห็นกล่องคำเตือน "=== CALIBRATE แขนซ้าย — ลำดับ: 6 5 4 2 3 1 (ทีละขั้น ...) ===" บรรทัด "── ขั้น 1/6 ──" กับบรรทัดบอกทางที่ข้อจะหมุน บรรทัด "ดูว่าทางที่จะหมุนโล่ง แล้วกด Enter" บรรทัด ✓ J6 เจอสวิตช์แล้ว และ → ข้อ 6 ไป +0.0° บรรทัด "calibrate ครบตามที่สั่งแล้ว" และบรรทัด "เสร็จแล้ว — ..." (ตัดเป็นสองภาพได้ถ้ายาว)</div></figure>
 
 <h2>เปิดระบบแขน</h2>
 
@@ -260,7 +269,7 @@
 
 <table><thead><tr><th>หน้าต่าง</th><th>คำสั่ง</th><th>หมายเหตุ</th></tr></thead><tbody>
 <tr><td>ไหนก็ได้</td><td><code>arm status</code></td><td>ระบบสองแขนต้องเป็น ✗ ก่อนเริ่ม</td></tr>
-<tr><td>หน้าต่าง 1</td><td><code>arm calibrate left 6 5 4 1 2 3</code><br><code>arm calibrate right 6 5 4 1 2 3</code></td><td>เฉพาะเมื่อจำเป็น ทีละแขน จบเอง</td></tr>
+<tr><td>หน้าต่าง 1</td><td><code>arm calibrate left</code><br><code>arm calibrate right</code></td><td>เฉพาะเมื่อจำเป็น ทีละแขน กด Enter ทีละขั้น จบเอง</td></tr>
 <tr><td>หน้าต่าง 1</td><td><code>arm start</code></td><td>เปิดค้างไว้</td></tr>
 <tr><td>หน้าต่าง 2</td><td><code>arm player</code></td><td>เปิดค้างไว้</td></tr>
 <tr><td>หน้าต่าง 3 (เดสก์ท็อป Pi)</td><td><code>arm moveit</code></td><td>เฉพาะตอนจัดท่า</td></tr>
@@ -275,14 +284,14 @@
 
 <h3>calibrate แขนเดียวขณะระบบเปิด</h3>
 
-<pre class="cmd">arm recal right 6 5 4 1 2 3</pre>
+<pre class="cmd">arm recal right</pre>
 
-<p><code>arm recal</code> ปิดตัวคุมของแขนขวา (Teensy ยังถือท่าค้างไว้ แขนไม่ตก) calibrate ตามลำดับที่ใส่ เช็กชื่อบอร์ดและค่าชดเชยศูนย์ แล้วเปิดตัวคุมแขนขวาใหม่ค้างไว้ในหน้าต่างนั้น ถ้าเพิ่งรูดข้อเดียว calibrate เฉพาะข้อนั้นได้</p>
+<p><code>arm recal</code> ปิดตัวคุมของแขนขวา (Teensy ยังถือท่าค้างไว้ แขนไม่ตก) calibrate ทุกข้อทีละขั้นตามลำดับที่ตั้งไว้ (หรือเฉพาะข้อที่ใส่) เช็กชื่อบอร์ดและค่าชดเชยศูนย์ แล้วเปิดตัวคุมแขนขวาใหม่ค้างไว้ในหน้าต่างนั้น ถ้าเพิ่งรูดข้อเดียว calibrate เฉพาะข้อนั้นได้</p>
 
 <pre class="cmd">arm recal right 1
 # calibrate แค่ J1 แล้วเปิดตัวคุมแขนขวาใหม่</pre>
 
-<p>ถ้าตั้ง <code>RIGHT_CAL_ORDER</code> ไว้แล้ว สั่ง <code>arm recal right</code> เฉยๆ ได้ ถ้ายังไม่ได้ตั้ง ระบบจะขอให้ใส่ข้อ (เช่น <code>all</code> หรือ <code>1</code>) และจะเช็กเรื่องนี้ก่อนปิดตัวคุม แขนจึงไม่ค้างปิดเพราะลืมใส่ลำดับ</p>
+<p>ถ้ากด <kbd>Ctrl</kbd>+<kbd>C</kbd> ตอนรอ Enter หรือ calibrate ไม่สำเร็จ ตัวคุมแขนขวาจะยังปิดอยู่ เปิดกลับด้วย <code>arm reconnect right</code></p>
 
 <h3>เปิดตัวคุมแขนเดียวใหม่โดยไม่ calibrate</h3>
 
@@ -375,7 +384,7 @@ arm broke report    # สรุปท่า/ทางที่เกิดเร
 <tr><td><code>arm start sim</code></td><td>แขนจำลองทั้งคู่ ใช้แทน <code>run_dual_sim.bat</code> ได้</td></tr>
 <tr><td><code>arm moveit</code></td><td>RViz เปิดมาเป็นหน้าเปล่า (ตั้งใจ เพราะโหลด config ตอนเปิดบน WSLg แล้วเมาส์คลิกไม่ได้) ให้เลือก <b>File &gt; Open Config</b> แล้วเปิด <code>/mnt/c/Users/User/Desktop/ar4/ar4_ws/install/ar_dual/share/ar_dual/config/dual_moveit.rviz</code> ถ้า RViz ย่อแล้วเปิดไม่ขึ้น หรือขึ้น <code>[WARN:COPY MODE]</code> ให้ปิดทุกหน้าต่าง WSL แล้วสั่ง <code>wsl --shutdown</code> ใน PowerShell</td></tr>
 <tr><td><code>arm remote</code></td><td>ไม่มี เพราะรีโมทต่อกับ Mega บน Pi</td></tr>
-<tr><td>ลำดับ calibrate</td><td>ใช้ <code>LEFT_CAL_ORDER</code> / <code>RIGHT_CAL_ORDER</code> ตัวเดียวกับ Pi (ใน <code>scripts/arm.sh</code>)</td></tr>
+<tr><td>ลำดับ calibrate</td><td>ทีละขั้น ใช้ <code>LEFT_CAL_ORDER</code> / <code>RIGHT_CAL_ORDER</code> ตัวเดียวกับ Pi (ใน <code>scripts/arm.sh</code>)</td></tr>
 <tr><td>ไฟล์ท่าและโปรแกรม</td><td>เป็นคนละไฟล์กับบน Pi ดูหัวข้อ "ไฟล์ที่เก็บท่าและโปรแกรม" ในบทถัดไป</td></tr>
 </tbody></table>
 
@@ -675,7 +684,8 @@ arm broke report    # สรุปท่า/ทางที่เกิดเร
 <tr><td><code>ระบบแขนเปิดอยู่แล้ว — ห้ามเปิดซ้อน</code> หรือเห็น <code>Controller already loaded</code> / <code>Unknown header C1/P0/JA</code></td><td>มีระบบแขนเปิดอยู่แล้ว หรือเคยเปิดซ้อนสองชุด</td><td>ใช้ระบบที่เปิดอยู่ หรือ <code>arm off</code> แล้วเริ่มใหม่ ถ้าเคยเปิดซ้อนจริง <code>arm off</code> แล้ว calibrate ใหม่</td></tr>
 <tr><td><code>หาบอร์ด Teensy แขน... ไม่เจอ</code></td><td>บอร์ดยังไม่ได้ตั้งชื่อ ไฟแขนปิด หรือบอร์ดค้างอยู่ใน calibrate</td><td><code>arm ports</code> ดูก่อน ยังไม่มีชื่อ → <code>arm identify</code> บอร์ดค้าง → ปิดแล้วเปิดไฟแขน</td></tr>
 <tr><td>calibrate ขึ้น <code>✗ J... FAIL</code></td><td>มอเตอร์ข้อนั้นหมุนกลับด้าน หรือสวิตช์/สายหลุด</td><td><code>arm dir &lt;แขน&gt; &lt;6 หลัก&gt;</code> แล้ว calibrate ข้อนั้นใหม่ ถ้ายังไม่หายให้ตรวจสวิตช์และสาย</td></tr>
-<tr><td>calibrate แล้วมือชน</td><td>หลายข้อหมุนพร้อมกัน</td><td>calibrate ทีละข้อ หาลำดับที่ไม่ชน แล้วตั้ง <code>LEFT_CAL_ORDER</code> / <code>RIGHT_CAL_ORDER</code> ใน <code>scripts/arm.sh</code></td></tr>
+<tr><td>calibrate แล้วมือชน</td><td>หลายข้อหมุนพร้อมกัน หรือข้อหมุนตอนข้อมือยังงอ</td><td>ใช้ <code>arm calibrate &lt;แขน&gt;</code> (ทีละขั้นตามลำดับที่ตั้งไว้) ชนขั้นไหนให้จดขั้นนั้นแล้วแจ้ง</td></tr>
+<tr><td>jog ใน MoveIt ไม่ขยับ แต่ calibrate ขยับได้</td><td>ข้ออื่นยังไม่ได้ calibrate (เช่นหลังไฟดับ) ตัวเลขหลุดช่วง MoveIt จึงไม่ยอมวางแผน</td><td>calibrate ให้ครบทุกข้อ <code>arm recal &lt;แขน&gt;</code></td></tr>
 <tr><td><code>arm start</code> ไม่เปิด ขึ้น <code>ค่าชดเชยศูนย์ในบอร์ด ... ไม่ตรงกับไฟล์</code></td><td>แฟลชหรือเปลี่ยนบอร์ดแล้วยังไม่ได้เขียนค่าชดเชยศูนย์</td><td><code>arm zero &lt;แขน&gt;</code> ถ้าขึ้นว่าบอร์ดไม่มี JZ ต้องแฟลชเฟิร์มแวร์ AR4_ROS2_seq v3 ก่อน</td></tr>
 <tr><td><code>path tolerance violation</code></td><td>สั่งเร็วเกิน มอเตอร์ตามไม่ทัน</td><td>ใช้ความเร็วปกติ 0.19 (เพดาน) อย่าแก้ <code>joint_limits.yaml</code> ให้ J1 เกิน 0.19</td></tr>
 <tr><td>สายพานรูด ท่าเพี้ยน</td><td>แขนยื่นห่างแกน J1 มาก (ภาระ J1 เกิน 100%) หรือสายพานหย่อน</td><td><code>arm broke slipped &lt;แขน&gt;</code> จดไว้ก่อน แล้ว <code>arm recal &lt;แขน&gt; 1</code> ดูท่าที่หนักด้วย <code>arm j1-load</code> ถ้ารูดทั้งที่ภาระไม่เกิน 100% ให้ช่างตั้งความตึงสายพานและเช็กไดรเวอร์</td></tr>
