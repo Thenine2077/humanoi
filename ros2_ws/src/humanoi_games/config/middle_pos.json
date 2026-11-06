@@ -23,5 +23,5 @@
     }
   },
   "updated": "2026-10-27T04:04:05",
-  "note": "ต่อนิ้ว: open = งอตอนแบสุด, close = งอตอนกำสุด, tilt = เอียง (องศา servo) — hand_calibrate"
+  "note": "per finger: open = bend when fully open, close = bend when fully closed, tilt = tilt (servo degrees) — hand_calibrate"
 }

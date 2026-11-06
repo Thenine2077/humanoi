@@ -1,4 +1,4 @@
-# เก็บและ checkout เป็น LF เสมอ — ไฟล์ .sh / launch ถูกส่งไปรันบน Raspberry Pi (Linux) ถ้าเป็น CRLF จะพัง
+# Always store and check out as LF — .sh / launch files run on the Raspberry Pi (Linux) and break with CRLF
 * text=auto eol=lf
 *.bat text eol=crlf
 *.pdf binary

@@ -1,7 +1,7 @@
-"""ตำแหน่ง lidar บนฐานจริง — อ่าน/เขียน config/lidar_mount.yaml (ที่เดียว ทุกตัวใช้ค่านี้)
+"""lidar position on the real base — reads/writes config/lidar_mount.yaml (the one place; everything uses this value)
 
-lidar.launch.py (static TF + scan_mask) · กันชน (guard) และ arm drive (base_motion) ตอนไม่มี TF
-x / y / z วัดด้วยตลับเมตร · yaw_deg: arm lidar-check วัดและบันทึกให้
+lidar.launch.py (static TF + scan_mask) · the guard and arm drive (base_motion) when there is no TF
+x / y / z measured with a tape measure · yaw_deg: arm lidar-check measures and saves it
 """
 import math
 import os
@@ -12,7 +12,7 @@ FALLBACK = {"x": 0.175, "y": 0.0, "z": 0.235, "yaw_deg": 0.0}
 
 
 def path():
-    """config/lidar_mount.yaml ของแพ็กเกจ (symlink-install = ไฟล์ใน src)"""
+    """The package's config/lidar_mount.yaml (symlink-install = the file in src)"""
     try:
         from ament_index_python.packages import get_package_share_directory
         p = os.path.join(get_package_share_directory("humanoi_base"), "config", "lidar_mount.yaml")
@@ -22,7 +22,7 @@ def path():
 
 
 def load():
-    """{x, y, z (m), yaw_deg, yaw (rad)} — ไม่มีไฟล์/อ่านไม่ได้ = ค่าตั้งต้น"""
+    """{x, y, z (m), yaw_deg, yaw (rad)} — no file/unreadable = defaults"""
     m = dict(FALLBACK)
     try:
         with open(path(), encoding="utf-8") as f:
@@ -35,7 +35,7 @@ def load():
 
 
 def save_yaw(yaw_deg):
-    """แก้แค่บรรทัด yaw_deg คอมเมนต์ในไฟล์อยู่ครบ"""
+    """Edit only the yaw_deg line; the comments in the file stay intact"""
     p = path()
     with open(p, encoding="utf-8") as f:
         lines = f.read().splitlines()

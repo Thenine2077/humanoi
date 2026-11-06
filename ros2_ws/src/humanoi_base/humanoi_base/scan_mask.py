@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""scan_mask — ตัดจุด lidar ที่ตกบนตัวหุ่นเอง (เสา ของบนแผ่นฐาน) ออกจากสแกน
+"""scan_mask — removes lidar points that land on the robot itself (posts, things on the base plate) from the scan
 
-  /scan_raw (ไดรเวอร์ lidar) -> scan_mask -> /scan (rf2o, slam_toolbox, ตัวกันชนของฐาน)
+  /scan_raw (lidar driver) -> scan_mask -> /scan (rf2o, slam_toolbox, the base's guard)
 
-ทำไม: เสาอยู่หลัง lidar ~10-18 cm ในระนาบเดียวกัน — จุดพวกนั้นไม่ขยับเวลาหุ่นวิ่ง
-rf2o (เดาการเคลื่อนที่จากสแกน) จะเชื่อว่าหุ่นอยู่นิ่ง และแผนที่จะมีจุดเปื้อนตามทางที่วิ่ง
-จุดที่อยู่ในกรอบตัวหุ่น (footprint + margin) ถูกตั้งเป็น inf = "ไม่เห็นอะไร"
+Why: the posts are ~10-18 cm behind the lidar in the same plane — those points don't move when the robot drives
+rf2o (estimates motion from scans) would think the robot is standing still, and the map would get smears along the path driven
+points inside the robot's box (footprint + margin) are set to inf = "nothing seen"
 
-พารามิเตอร์: footprint [หน้า หลัง ซ้าย ขวา] m จากกลางฐาน (ค่าเดียวกับ base_motion), margin,
-  lidar_x / lidar_y / lidar_yaw = ตำแหน่ง lidar จากกลางฐาน (เท่ากับ static TF ใน lidar.launch.py)
+Parameters: footprint [front rear left right] m from base centre (same values as base_motion), margin,
+  lidar_x / lidar_y / lidar_yaw = lidar position from base centre (same as the static TF in lidar.launch.py)
 """
 import math
 
@@ -35,13 +35,13 @@ class ScanMask(Node):
         self.lx = float(self.get_parameter("lidar_x").value)
         self.ly = float(self.get_parameter("lidar_y").value)
         self.yaw = float(self.get_parameter("lidar_yaw").value)
-        self.table = None   # (angle_min, increment, n) -> ระยะสูงสุดที่ยังอยู่ในกรอบตัวหุ่น ต่อมุม
+        self.table = None   # (angle_min, increment, n) -> per angle, the max range still inside the robot's box
         self.pub = self.create_publisher(LaserScan, "scan", 10)
         self.create_subscription(LaserScan, "scan_raw", self.on_scan, qos_profile_sensor_data)
         self.reported = False
 
     def inside_until(self, angle):
-        """ระยะจาก lidar ตามมุมนี้ ที่จุดยังอยู่ในกรอบตัวหุ่น (เดินจาก lidar ออกไปจนพ้นกรอบ)"""
+        """Range from the lidar along this angle up to which a point is still inside the robot's box (walks out from the lidar until it leaves the box)"""
         a = angle + self.yaw
         c, s = math.cos(a), math.sin(a)
         d, last = 0.0, 0.0
@@ -66,8 +66,8 @@ class ScanMask(Node):
                 cut += 1
         if not self.reported:
             self.reported = True
-            self.get_logger().info(f"scan_mask พร้อม — ตัดจุดบนตัวหุ่นสแกนแรก {cut} จุด จาก {len(ranges)} "
-                                   f"(กรอบ หน้า {self.f} หลัง {self.b} ซ้าย {self.l} ขวา {self.r} m + {self.m})")
+            self.get_logger().info(f"scan_mask ready — first scan: cut {cut} points on the robot out of {len(ranges)} "
+                                   f"(box front {self.f} rear {self.b} left {self.l} right {self.r} m + {self.m})")
         msg.ranges = ranges
         self.pub.publish(msg)
 

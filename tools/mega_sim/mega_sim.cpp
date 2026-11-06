@@ -1,10 +1,10 @@
-// Mega จำลองบน Linux — คอมไพล์เฟิร์มแวร์ firmware/humanoi_base_mega ตัวจริง (ไม่แก้สักบรรทัด) กับ arduino_stub.h
-//   Serial  = pty: relay_bridge เปิดพอร์ตนี้ได้เหมือน Mega จริง (ชื่อพอร์ตเขียนลงไฟล์ <port_file>)
-//   รีโมท   = ไฟล์ <rc_file> บรรทัดเดียว "ch1 ch2 ch4 ch5 ch6 ch8" (us เช่น 1500 1500 1500 1000 1000 1000)
-//             ไม่มีไฟล์ / ว่าง = รีโมทปิด (ไม่มีพัลส์)
-//   log     = stdout ทุกบรรทัดที่ Mega ส่ง (ยกเว้น ENC และบรรทัดสถานะ RC CH1 / SW: ถ้าไม่ใส่ -v) นำหน้าด้วยเวลา ms
+// Simulated Mega on Linux — compiles the real firmware/humanoi_base_mega firmware (not one line changed) against arduino_stub.h
+//   Serial  = pty: relay_bridge can open this port just like the real Mega (port name is written to <port_file>)
+//   RC      = file <rc_file>, one line "ch1 ch2 ch4 ch5 ch6 ch8" (us, e.g. 1500 1500 1500 1000 1000 1000)
+//             no file / empty = RC remote off (no pulses)
+//   log     = stdout: every line the Mega sends (except ENC and the RC CH1 / SW: status lines, unless -v), prefixed with time in ms
 // build: g++ -std=c++17 -O1 -Wall -Wextra -I tools/mega_sim tools/mega_sim/mega_sim.cpp -o mega_sim
-// ใช้:   ./mega_sim /tmp/mega_port /tmp/mega_rc [-v]
+// Usage: ./mega_sim /tmp/mega_port /tmp/mega_rc [-v]
 #include "arduino_stub.h"
 
 #include <fcntl.h>
@@ -23,7 +23,7 @@ static bool verbose = false;
 static std::string outLine;
 
 void onPulseRead(uint8_t pin) {
-  if (pin != PIN_CH1) return;  // อ่านไฟล์รอบละครั้ง (เฟิร์มแวร์อ่าน CH1 ก่อนทุกรอบ)
+  if (pin != PIN_CH1) return;  // read the file once per loop (the firmware reads CH1 first every loop)
   int v[6] = {0, 0, 0, 0, 0, 0};
   std::ifstream f(rcFile);
   for (int i = 0; i < 6 && f >> v[i]; i++) {}
@@ -33,7 +33,7 @@ void onPulseRead(uint8_t pin) {
 
 void onSerialWrite(const char *s, size_t n) {
   if (master >= 0) {
-    ssize_t w = write(master, s, n);  // ยังไม่มีใครเปิดพอร์ต = บัฟเฟอร์เต็มแล้วทิ้ง เหมือน USB ไม่มีคนอ่าน
+    ssize_t w = write(master, s, n);  // nobody has the port open = buffer fills up and data is dropped, like USB with no reader
     (void)w;
   }
   for (size_t i = 0; i < n; i++) {
@@ -59,7 +59,7 @@ int serialRead() {
 
 int main(int argc, char **argv) {
   if (argc < 3) {
-    fprintf(stderr, "ใช้: %s <port_file> <rc_file> [-v]\n", argv[0]);
+    fprintf(stderr, "usage: %s <port_file> <rc_file> [-v]\n", argv[0]);
     return 2;
   }
   sim::rcFile = argv[2];
@@ -70,14 +70,14 @@ int main(int argc, char **argv) {
     return 1;
   }
   const char *slaveName = ptsname(sim::master);
-  int slave = open(slaveName, O_RDWR | O_NOCTTY);  // เปิดค้างไว้ pty จะไม่ปิดตอน relay_bridge ปิด/เปิดใหม่
+  int slave = open(slaveName, O_RDWR | O_NOCTTY);  // kept open so the pty doesn't close when relay_bridge closes/reopens it
   termios t;
   tcgetattr(slave, &t);
   cfmakeraw(&t);
   tcsetattr(slave, TCSANOW, &t);
   fcntl(sim::master, F_SETFL, O_NONBLOCK);
   std::ofstream(argv[1]) << slaveName;
-  fprintf(stderr, "mega_sim: พอร์ต %s · รีโมทจาก %s\n", slaveName, argv[2]);
+  fprintf(stderr, "mega_sim: port %s · RC from %s\n", slaveName, argv[2]);
   setup();
   for (;;) loop();
 }

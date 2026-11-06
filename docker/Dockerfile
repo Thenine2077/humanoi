@@ -1,5 +1,5 @@
-# ROS 2 Jazzy สำหรับรันบน Raspberry Pi 5 (Raspberry Pi OS + Docker)
-# ไม่มี Gazebo (ซิมอยู่ฝั่ง PC) มี RViz + MoveIt ไว้จัดท่าแขนบนจอ Pi มี foxglove_bridge ไว้ดูผ่านเว็บ
+# ROS 2 Jazzy for the Raspberry Pi 5 (Raspberry Pi OS + Docker)
+# No Gazebo (simulation runs on the PC); RViz + MoveIt for posing the arms on the Pi's screen; foxglove_bridge for viewing in a browser
 FROM ros:jazzy-ros-base
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -15,8 +15,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-serial \
     && rm -rf /var/lib/apt/lists/*
 
-# กล้อง Orbbec Astra Pro (ros2_astra_camera): dependency ของไดรเวอร์ + libuvc (build เอง)
-# libuvc ต้องเจอ libjpeg ตอน build ไม่งั้นภาพสีแบบ MJPEG จะแปลงไม่ได้
+# Orbbec Astra Pro camera (ros2_astra_camera): driver dependencies + libuvc (built from source)
+# libuvc must find libjpeg at build time, otherwise MJPEG color frames can't be decoded
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git cmake build-essential pkg-config \
       libusb-1.0-0-dev libjpeg-dev libgflags-dev libgoogle-glog-dev libeigen3-dev \
@@ -35,9 +35,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ldconfig \
     && rm -rf /tmp/libuvc /var/lib/apt/lists/*
 
-# ไดรเวอร์ Astra Pro build ไว้ใน /opt/astra_ws (ไม่อยู่ใน ros2_ws เพราะ PC/WSL ไม่มี libuvc)
-# ล็อก commit ไว้ + astra_jazzy.patch แก้ header/API ที่ Jazzy เปลี่ยน (ต้นฉบับทำมาสำหรับ Humble)
-# เปิดกล้อง: ros2 launch astra_camera astra_pro.launch.xml
+# The Astra Pro driver is built in /opt/astra_ws (not in ros2_ws, because the PC/WSL has no libuvc)
+# Pinned commit + astra_jazzy.patch fixes headers/APIs that changed in Jazzy (upstream targets Humble)
+# Start the camera: ros2 launch astra_camera astra_pro.launch.xml
 ARG ASTRA_COMMIT=f7e71d9ce806e788cb48d8580aac2c778fba4214
 COPY docker/astra_jazzy.patch /tmp/astra_jazzy.patch
 RUN mkdir -p /opt/astra_ws/src/ros2_astra_camera \
@@ -52,12 +52,12 @@ RUN mkdir -p /opt/astra_ws/src/ros2_astra_camera \
     && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     && rm -rf build log
 
-# แขน AR4 (แพ็กเกจ ar_description / ar_hardware_interface / ar_program จาก ar4_ws บน PC)
+# AR4 arms (ar_description / ar_hardware_interface / ar_program packages from ar4_ws on the PC)
 # ros2_control + controllers: controller_manager, joint_trajectory_controller, joint_state_broadcaster
-# libboost-system-dev: ar_hardware_interface ใช้ boost::asio คุย serial กับ Teensy
-# วางเป็นชั้นสุดท้ายโดยตั้งใจ — ชั้นก่อนหน้า (รวม build ไดรเวอร์กล้อง) ใช้ cache เดิมได้ทั้งหมด
-# MoveIt + RViz: จัดท่าแขนจริงบนจอ Pi ผ่าน Raspberry Pi Connect (scripts/arm_moveit.sh) — เพิ่มแค่ ~73 MB
-# teensy-loader-cli: แฟลชเฟิร์มแวร์ Teensy ของแขนจาก Pi ได้โดยไม่ต้องย้ายสาย · avrdude: แฟลช Mega ของฐานจาก Pi
+# libboost-system-dev: ar_hardware_interface uses boost::asio for serial to the Teensy
+# Deliberately the last layer — all earlier layers (including the camera driver build) stay cached
+# MoveIt + RViz: pose the real arms on the Pi's screen via Raspberry Pi Connect (scripts/arm_moveit.sh) — adds only ~73 MB
+# teensy-loader-cli: flash the arms' Teensy firmware from the Pi without moving cables · avrdude: flash the base's Mega from the Pi
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-jazzy-ros2-control \
       ros-jazzy-ros2-controllers \
@@ -72,10 +72,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       avrdude \
     && rm -rf /var/lib/apt/lists/*
 
-# เกมเป่ายิ้งฉุบ (ros2_ws/src/humanoi_games): rustypot = คุมมือ AmazingHand, mediapipe = ดูมือผู้เล่น
-# mediapipe ติดแบบ --no-deps: dependency ของมันลาก numpy 2 + opencv-contrib มาทับ numpy 1.26 / cv2 ของ apt
-# ที่ ROS ใช้อยู่ (ของที่ build กับ numpy 1 จะพัง) — ตอน import ต้องการ absl-py, flatbuffers, certifi และ
-# matplotlib (เอาจาก apt ซึ่ง build คู่กับ numpy 1.26 ของระบบ)
+# Rock-paper-scissors game (ros2_ws/src/humanoi_games): rustypot = AmazingHand control, mediapipe = player hand tracking
+# mediapipe is installed with --no-deps: its dependencies drag in numpy 2 + opencv-contrib over apt's numpy 1.26 / cv2
+# that ROS uses (anything built against numpy 1 would break) — at import it needs absl-py, flatbuffers, certifi and
+# matplotlib (taken from apt, built against the system numpy 1.26)
 RUN apt-get update && apt-get install -y --no-install-recommends python3-pip python3-matplotlib \
     && pip3 install --break-system-packages --no-cache-dir rustypot==1.13.1 \
     && pip3 install --break-system-packages --no-cache-dir --no-deps \

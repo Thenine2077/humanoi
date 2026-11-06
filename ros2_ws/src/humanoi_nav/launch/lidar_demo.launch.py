@@ -1,21 +1,21 @@
-"""เดโม: ลิดาร์ฮาร์ดแวร์จริง -> Nav2 -> หุ่นใน Gazebo หลบสิ่งกีดขวางตามของจริง
+"""Demo: real hardware lidar -> Nav2 -> robot in Gazebo avoids real-world obstacles
 
-ยื่นมือไปหน้าลิดาร์จริง แล้วดูว่าหุ่นในซิมเบี่ยงหลบไหม
+Put a hand in front of the real lidar and watch whether the simulated robot swerves around it
 
-  # หน้าต่าง 1 — ซิม (ย้ายสแกนจำลองไป /scan_sim ให้ลิดาร์จริงเป็นเจ้าของ /scan คนเดียว)
+  # window 1 — sim (moves the simulated scan to /scan_sim so the real lidar is the sole owner of /scan)
   ros2 launch humanoi_description sim.launch.py scan_source:=real rviz:=true
-  # หน้าต่าง 2 — ลิดาร์จริง + ตัวแปลงเวลา + Nav2 (ไม่มีแผนที่)
+  # window 2 — real lidar + timestamp converter + Nav2 (no map)
   ros2 launch humanoi_nav lidar_demo.launch.py
 
-  RViz: Fixed Frame = odom (ไม่มี map ในโหมดนี้) -> 2D Goal Pose ห่างหุ่นสัก 1.5-2 m
+  RViz: Fixed Frame = odom (no map in this mode) -> 2D Goal Pose about 1.5-2 m from the robot
 
-สายข้อมูล:
-  STL-19P --usbip--> ldlidar_ros2 --/scan_real (นาฬิกาจริง)-->
-  scan_restamp --/scan (นาฬิกาซิม)--> costmap ของ Nav2 --/cmd_vel--> หุ่นใน Gazebo
+Data flow:
+  STL-19P --usbip--> ldlidar_ros2 --/scan_real (wall clock)-->
+  scan_restamp --/scan (sim clock)--> Nav2 costmap --/cmd_vel--> robot in Gazebo
 
-ข้อจำกัดโดยธรรมชาติของเดโมนี้: ลิดาร์จริงวางนิ่ง แต่หุ่นในซิมวิ่ง สิ่งที่ลิดาร์เห็นจึง
-"ติดไปกับหุ่น" — ใช้ทดสอบการตอบสนองต่อสิ่งกีดขวางที่โผล่มา (มือ) ได้ดี แต่ไม่ใช่การนำทาง
-จริง วางลิดาร์ให้มีที่โล่งรอบตัวราว 1 m และตั้งเป้าหมายระยะสั้นๆ
+Inherent limitation of this demo: the real lidar stands still while the simulated robot moves, so what the lidar sees
+"moves with the robot" — good for testing reactions to obstacles that pop up (a hand), but it isn't real
+navigation. Give the lidar about 1 m of clear space around it and set short goals
 """
 import os
 
@@ -31,14 +31,14 @@ def generate_launch_description():
     nav_share = get_package_share_directory("humanoi_nav")
     desc_share = get_package_share_directory("humanoi_description")
 
-    # ลำดับสำคัญ: nav2.yaml ก่อน แล้วค่อยทับด้วยค่าของเดโม
+    # order matters: nav2.yaml first, then the demo overrides on top
     params = [
         os.path.join(nav_share, "config", "nav2.yaml"),
         os.path.join(nav_share, "config", "nav2_lidar_demo.yaml"),
         {"use_sim_time": True},
     ]
 
-    # ไม่มี map_server / amcl — ดูเหตุผลใน config/nav2_lidar_demo.yaml
+    # no map_server / amcl — see config/nav2_lidar_demo.yaml for why
     lifecycle_nodes = ["controller_server", "planner_server", "behavior_server", "bt_navigator"]
 
     lidar = IncludeLaunchDescription(
@@ -46,7 +46,7 @@ def generate_launch_description():
         launch_arguments={
             "port": LaunchConfiguration("port"),
             "scan_topic": "scan_real",
-            "standalone": "false",  # TF ของ laser_link มาจาก robot_state_publisher ของซิม
+            "standalone": "false",  # the laser_link TF comes from the sim's robot_state_publisher
         }.items(),
     )
 
@@ -67,7 +67,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="/dev/ttyUSB0",
-                              description="พอร์ต serial ของลิดาร์จริง"),
+                              description="serial port of the real lidar"),
         lidar,
         restamp,
         nav_node("nav2_controller", "controller_server", "controller_server"),

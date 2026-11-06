@@ -1,39 +1,39 @@
 /*
  * rc_mecanum_mega.ino
- * Arduino MEGA 2560 - FlySky FS-ST8 / FS-SR8 (PWM) ขับฐาน mecanum 4 ล้อผ่าน relay 8 ตัว
+ * Arduino MEGA 2560 - FlySky FS-ST8 / FS-SR8 (PWM) drives a 4-wheel mecanum base through 8 relays
  *
- * ต่อสาย:
- *   ตัวรับ CH1..CH8 (ขา S) -> pin 2..9   (+/- ของตัวรับแถวใดแถวหนึ่งจาก 5V/GND ของ Mega)
- *   relay (เหมือน relay_motor_mega_4wd / docs/wiring_relay_motor_4wd.md):
- *     ล้อ    เดินหน้า  ถอยหลัง
+ * Wiring:
+ *   receiver CH1..CH8 (S pin) -> pin 2..9   (receiver +/- from any one row to the Mega's 5V/GND)
+ *   relays (same as relay_motor_mega_4wd / docs/wiring_relay_motor_4wd.md):
+ *     wheel  forward   reverse
  *     FL     22        23
  *     FR     24        25
  *     RL     26        27
  *     RR     28        29
- *     ต่อ relay ต่อล้อ: COM -> ขั้วมอเตอร์, NO -> OUT+, NC -> OUT- ของ governor
- *   pin 13 = LED บนบอร์ด: กะพริบเร็ว = ไม่มีสัญญาณ, กะพริบช้า = ไม่ ARM, ติดค้าง = ARM
+ *     relay wiring per wheel: COM -> motor terminal, NO -> OUT+, NC -> OUT- of the governor
+ *   pin 13 = on-board LED: fast blink = no signal, slow blink = not ARMED, solid = ARMED
  *
- * การบังคับ (ค่าจากรีโมทจริง: คันโยก 1000-2000 กลาง 1500, SWA ขึ้น 2000 / ลง 1000):
- *   SWA (CH5, pin 6) ลง = ARM, ขึ้น = หยุดทุกล้อ
- *   คันโยกขวา ขึ้น/ลง  (CH2, pin 3) = เดินหน้า / ถอยหลัง
- *   คันโยกขวา ซ้าย/ขวา (CH1, pin 2) = สไลด์ข้าง
- *   คันโยกซ้าย ซ้าย/ขวา (CH4, pin 5) = หมุนตัว
- *   ผสมกันได้ เช่น ดันขึ้น+ขวา = ทแยงหน้าขวา (FL, RR เดินหน้า; FR, RL หยุด)
- *   relay เปิดปิดได้อย่างเดียว ความเร็วยังตั้งด้วยลูกบิด governor
+ * Controls (values from the real remote: sticks 1000-2000, center 1500, SWA up 2000 / down 1000):
+ *   SWA (CH5, pin 6) down = ARM, up = stop all wheels
+ *   right stick up/down     (CH2, pin 3) = forward / reverse
+ *   right stick left/right  (CH1, pin 2) = strafe
+ *   left stick left/right   (CH4, pin 5) = rotate
+ *   can be mixed, e.g. up+right = diagonal forward-right (FL, RR forward; FR, RL stopped)
+ *   relays are on/off only; speed is still set with the governor knob
  *
- * ความปลอดภัย:
- *   1) ต้องเห็น SWA อยู่ข้างบนก่อนหนึ่งครั้ง หลังเปิดเครื่องหรือหลังสัญญาณหาย ถึงจะ ARM ได้
- *   2) สัญญาณหายเกิน SIGNAL_TIMEOUT_MS -> หยุดทุกล้อ (FAILSAFE ที่รีโมทให้เป็น NOT SET / NONE)
- *   3) กลับทางต้องหยุดค้าง REVERSE_DELAY ก่อน, ไม่เปิด relay สองตัวของล้อเดียวกันพร้อมกัน
- *   4) relay ถูกสั่ง "ปิด" ก่อนตั้งขาเป็น OUTPUT จะได้ไม่กระตุกตอนบูต
+ * Safety:
+ *   1) SWA must be seen up once after power-on or after signal loss before it can ARM
+ *   2) signal lost longer than SIGNAL_TIMEOUT_MS -> stop all wheels (set the remote's FAILSAFE to NOT SET / NONE)
+ *   3) reversing requires a REVERSE_DELAY stop first; both relays of one wheel are never on together
+ *   4) relays are set "off" before the pins become OUTPUT, so nothing twitches at boot
  *
- * Serial 115200 (ทุก 250 ms): "CH1 1500 CH2 1500 CH4 1500 CH5 2000 | ARMED | FL S FR S RL S RR S"
+ * Serial 115200 (every 250 ms): "CH1 1500 CH2 1500 CH4 1500 CH5 2000 | ARMED | FL S FR S RL S RR S"
  */
 
-// ---------------- ค่าที่อาจต้องปรับ ----------------
-const uint8_t PIN_CH1 = 2;  // สไลด์ข้าง
-const uint8_t PIN_CH2 = 3;  // เดินหน้า/ถอย
-const uint8_t PIN_CH4 = 5;  // หมุนตัว
+// ---------------- values you may need to tune ----------------
+const uint8_t PIN_CH1 = 2;  // strafe
+const uint8_t PIN_CH2 = 3;  // forward/reverse
+const uint8_t PIN_CH4 = 5;  // rotate
 const uint8_t PIN_CH5 = 6;  // SWA
 const uint8_t LED_PIN = 13;
 
@@ -41,16 +41,16 @@ const uint8_t NUM_WHEELS = 4;
 const char WHEEL_NAME[NUM_WHEELS][3] = {"FL", "FR", "RL", "RR"};
 const uint8_t PIN_FWD[NUM_WHEELS] = {22, 24, 26, 28};
 const uint8_t PIN_REV[NUM_WHEELS] = {23, 25, 27, 29};
-const bool INVERT[NUM_WHEELS] = {false, true, false, false};  // ล้อไหนหมุนกลับด้าน ตั้ง true
+const bool INVERT[NUM_WHEELS] = {false, true, false, false};  // set true for any wheel that spins backwards
 
-const bool RELAY_ACTIVE_LOW = true;  // โมดูล relay ของโปรเจ็คนี้ LOW = ทำงาน
+const bool RELAY_ACTIVE_LOW = true;  // this project's relay module: LOW = on
 
-const float ENGAGE = 0.35;   // ค่ารวมของล้อต้องเกินนี้ถึงหมุน (คันโยก 0-1 จากกลางถึงสุด)
-const float RELEASE = 0.20;  // หมุนอยู่แล้ว ลดต่ำกว่านี้ถึงหยุด (กันกระพริบตรงขอบ)
-const unsigned long REVERSE_DELAY = 500;      // หยุดค้างก่อนกลับทาง (ms)
-const unsigned long SIGNAL_TIMEOUT_MS = 400;  // ไม่มีพัลส์ถูกต้องเกินนี้ = หยุด
-// ตัวรับส่งพัลส์ทุกช่องเกือบพร้อมกันต่อเฟรม อ่านช่องหนึ่งเสร็จ ช่องถัดไปต้องรอเฟรมใหม่
-// เลยต้องรอได้นานกว่าหนึ่งเฟรม (25 ms เคยสั้นเกิน อ่านได้สลับช่องไม่เคยครบ)
+const float ENGAGE = 0.35;   // wheel mix must exceed this to spin (sticks 0-1 from center to full)
+const float RELEASE = 0.20;  // already spinning: must drop below this to stop (prevents flicker at the threshold)
+const unsigned long REVERSE_DELAY = 500;      // stop time before reversing (ms)
+const unsigned long SIGNAL_TIMEOUT_MS = 400;  // no valid pulse for longer than this = stop
+// The receiver sends every channel's pulse at almost the same time each frame; after reading one channel, the next must wait for a new frame
+// so the wait must be longer than one frame (25 ms was too short: it read alternating channels and never got them all)
 const unsigned long PULSE_TIMEOUT_US = 60000;
 const unsigned long PRINT_MS = 250;
 // ---------------------------------------------------
@@ -73,7 +73,7 @@ void relayWrite(uint8_t pin, bool on) {
 
 void applyWheel(uint8_t i, Dir d) {
   Dir wired = INVERT[i] ? (Dir)(-d) : d;
-  relayWrite(PIN_FWD[i], false);  // ปิดทั้งคู่ก่อน แล้วค่อยเปิดตัวที่ต้องการ
+  relayWrite(PIN_FWD[i], false);  // turn both off first, then switch on the one needed
   relayWrite(PIN_REV[i], false);
   if (wired == D_FWD) relayWrite(PIN_FWD[i], true);
   if (wired == D_REV) relayWrite(PIN_REV[i], true);
@@ -81,7 +81,7 @@ void applyWheel(uint8_t i, Dir d) {
   current[i] = d;
 }
 
-// ทุกล้อผ่าน STOP ก่อนกลับทาง และรอ REVERSE_DELAY นับจากตอนหยุด
+// Every wheel goes through STOP before reversing and waits REVERSE_DELAY from the moment it stopped
 void updateWheel(uint8_t i, unsigned long now) {
   if (target[i] == current[i]) return;
   if (current[i] != D_STOP) {
@@ -91,7 +91,7 @@ void updateWheel(uint8_t i, unsigned long now) {
   }
 }
 
-// พัลส์ 1000-2000 us -> -1..1, ค่าผิดช่วงทำให้ *ok = false
+// pulse 1000-2000 us -> -1..1, out-of-range values set *ok = false
 float stickValue(int us, bool *ok) {
   if (us < 900 || us > 2100) {
     *ok = false;
@@ -101,7 +101,7 @@ float stickValue(int us, bool *ok) {
   return v > 1 ? 1 : (v < -1 ? -1 : v);
 }
 
-// ค่ารวมของล้อ -> ทิศ พร้อม hysteresis เทียบกับทิศที่หมุนอยู่
+// wheel mix -> direction, with hysteresis relative to the current direction
 Dir toDir(float v, Dir now) {
   if (now == D_FWD && v > RELEASE) return D_FWD;
   if (now == D_REV && v < -RELEASE) return D_REV;
@@ -125,7 +125,7 @@ void updateLed(unsigned long now, bool signal) {
 
 void setup() {
   for (uint8_t i = 0; i < NUM_WHEELS; i++) {
-    relayWrite(PIN_FWD[i], false);  // ตั้งระดับ "ปิด" ก่อน pinMode จะได้ไม่กระตุก
+    relayWrite(PIN_FWD[i], false);  // set the "off" level before pinMode so nothing twitches
     relayWrite(PIN_REV[i], false);
     pinMode(PIN_FWD[i], OUTPUT);
     pinMode(PIN_REV[i], OUTPUT);
@@ -156,14 +156,14 @@ void loop() {
 
   if (!signal) {
     armed = false;
-    sawDisarmed = false;  // สัญญาณกลับมาแล้วต้องยก SWA ขึ้นก่อนหนึ่งครั้ง
+    sawDisarmed = false;  // signal is back: SWA must be raised once first
   } else if (ok && swaValid) {
     bool swaDown = ch5 < 1500;
     if (!swaDown) sawDisarmed = true;
     armed = swaDown && sawDisarmed;
   }
 
-  // mecanum: ล้อหน้า/หลังฝั่งเดียวกันหมุนสวนกันตอนสไลด์ข้าง
+  // mecanum: front/rear wheels on the same side spin in opposite directions when strafing
   float mix[NUM_WHEELS] = {
     drive + strafe + rotate,  // FL
     drive - strafe - rotate,  // FR
@@ -172,7 +172,7 @@ void loop() {
   };
   for (uint8_t i = 0; i < NUM_WHEELS; i++) {
     target[i] = armed ? toDir(mix[i], current[i]) : D_STOP;
-    if (!armed && current[i] != D_STOP) applyWheel(i, D_STOP);  // ปลด ARM = หยุดทันที
+    if (!armed && current[i] != D_STOP) applyWheel(i, D_STOP);  // disarmed = stop immediately
     updateWheel(i, now);
   }
   updateLed(now, signal);

@@ -1,4 +1,4 @@
-"""ชื่อคลาส COCO 80 คลาส ตามลำดับ class_id ที่โมเดล YOLO ใน /usr/share/hailo-models ส่งออก"""
+"""The 80 COCO class names, in the class_id order output by the YOLO models in /usr/share/hailo-models"""
 COCO_CLASSES = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
     "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",

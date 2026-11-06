@@ -1,19 +1,19 @@
-"""กล้อง Astra Pro + YOLO (Hailo-10H) + Foxglove ในคำสั่งเดียว (รันใน container humanoi_ros)
+"""Astra Pro camera + YOLO (Hailo-10H) + Foxglove in one command (runs in the humanoi_ros container)
 
-ตัวคิดบนการ์ด Hailo (scripts/hailo_yolo_server.py) เปิดเองตอน Pi บูตผ่าน systemd
-(scripts/hailo-yolo-server.service) — เช็กด้วย systemctl status hailo-yolo-server บนเครื่อง Pi
+The Hailo card inference server (scripts/hailo_yolo_server.py) starts by itself when the Pi boots, via systemd
+(scripts/hailo-yolo-server.service) — check with systemctl status hailo-yolo-server on the Pi
 
-ใน container:
+In the container:
   docker exec -it humanoi_ros /entrypoint.sh ros2 launch humanoi_vision yolo.launch.py
-  ros2 launch humanoi_vision yolo.launch.py classes:=bottle,cup conf:=0.5   # เฉพาะขวด/แก้ว
-  ros2 launch humanoi_vision yolo.launch.py camera:=false                   # กล้องเปิดอยู่แล้วจากที่อื่น
-  bash ~/Humanoi/scripts/yolo_view.sh        # บน Pi นอก container: มีหน้าต่างภาพ + รายการที่เจอขึ้นจอ Pi
+  ros2 launch humanoi_vision yolo.launch.py classes:=bottle,cup conf:=0.5   # bottles/cups only
+  ros2 launch humanoi_vision yolo.launch.py camera:=false                   # camera already running from elsewhere
+  bash ~/Humanoi/scripts/yolo_view.sh        # on the Pi outside the container: image window + list of detections on the Pi screen
 
-ดูผลใน Foxglove (ws://EIT-Raspberry-Pi-5.local:8765): Image panel ที่ /yolo/image/compressed (กรอบ + ระยะ)
+View results in Foxglove (ws://EIT-Raspberry-Pi-5.local:8765): Image panel on /yolo/image/compressed (boxes + distance)
 3D panel: /yolo/markers + /camera/depth/points (Display frame = camera_color_optical_frame)
-กรอบที่ตรวจเจอ (พิกเซล) อยู่ที่ /yolo/detections · พิกัด 3D (เมตร ในเฟรมกล้อง) อยู่ที่ /yolo/detections_3d
-มีไฟล์ hand-eye (humanoi_description/config/camera_to_left_arm.yaml จาก hand_eye_calibrate) -> ส่ง TF
-ฐานแขน -> camera_link ให้ด้วย จึงแปลงพิกัดกล้องเป็นพิกัดแขนผ่าน tf2 ได้
+Detected boxes (pixels) are on /yolo/detections · 3D positions (meters, camera frame) are on /yolo/detections_3d
+If the hand-eye file exists (humanoi_description/config/camera_to_left_arm.yaml from hand_eye_calibrate) -> also publishes the TF
+arm base -> camera_link, so camera positions can be converted to arm positions through tf2
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -40,7 +40,7 @@ def generate_launch_description():
         name="yolo_node",
         output="screen",
         parameters=[{
-            # บังคับชนิด: conf:=1 จะได้ไม่กลายเป็น int, classes:=person จะได้เป็น string เสมอ
+            # Force the types: so conf:=1 doesn't become an int and classes:=person is always a string
             "conf": ParameterValue(LaunchConfiguration("conf"), value_type=float),
             "classes": ParameterValue(LaunchConfiguration("classes"), value_type=str),
             "server_port": ParameterValue(LaunchConfiguration("server_port"), value_type=int),
@@ -52,22 +52,22 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("camera", default_value="true", choices=["true", "false"],
-                              description="เปิดกล้อง + Foxglove ด้วย (humanoi_description camera.launch.py)"),
+                              description="Also start the camera + Foxglove (humanoi_description camera.launch.py)"),
         DeclareLaunchArgument("conf", default_value="0.4",
-                              description="ความมั่นใจขั้นต่ำ 0-1"),
+                              description="Minimum confidence 0-1"),
         DeclareLaunchArgument("classes", default_value="",
-                              description="เฉพาะคลาส คั่นด้วยจุลภาค เช่น bottle,cup — ว่าง = ทุกคลาส (COCO 80)"),
+                              description="Only these classes, comma-separated, e.g. bottle,cup — empty = all classes (COCO 80)"),
         DeclareLaunchArgument("server_port", default_value="5555",
-                              description="พอร์ตของ scripts/hailo_yolo_server.py บนเครื่อง Pi"),
+                              description="Port of scripts/hailo_yolo_server.py on the Pi"),
         DeclareLaunchArgument("depth_offset", default_value="0.03",
-                              description="เมตร บวกเข้ากับระยะ depth — Astra Pro อ่านสั้นกว่าจริง ~3 cm (วัด 15 ต.ค.)"),
+                              description="Meters added to the depth distance — Astra Pro reads ~3 cm short (measured 15 Oct)"),
         DeclareLaunchArgument("camera_tf", default_value=PathJoinSubstitution(
                                   [FindPackageShare("humanoi_description"), "config", "camera_to_left_arm.yaml"]),
-                              description="ไฟล์ผล hand_eye_calibrate ('' = ไม่ส่ง TF ฐานแขน -> กล้อง)"),
+                              description="hand_eye_calibrate result file ('' = don't publish the TF arm base -> camera)"),
         DeclareLaunchArgument("table_mode", default_value="auto", choices=["auto", "always", "off"],
-                              description="ของที่ depth วัดไม่ได้ (ใกล้กว่า ~60 cm) คิดจากผิวโต๊ะ: auto = เฉพาะตอนนั้น"),
+                              description="Objects depth can't measure (closer than ~60 cm) are located from the table surface: auto = only then"),
         DeclareLaunchArgument("show", default_value="false", choices=["true", "false"],
-                              description="เปิดหน้าต่างภาพบนจอ Pi (ต้องมี DISPLAY — ใช้ scripts/yolo_view.sh)"),
+                              description="Open an image window on the Pi screen (needs DISPLAY — use scripts/yolo_view.sh)"),
         camera,
         OpaqueFunction(function=camera_tf),
         yolo,

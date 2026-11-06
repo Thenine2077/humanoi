@@ -1,9 +1,9 @@
-"""ดูค่า encoder 4 ล้อสดๆ จาก Mega (เฟิร์มแวร์ humanoi_base_mega) บน PC — ไม่ต้องมี ROS
+"""Live view of the 4 wheel encoders from the Mega (humanoi_base_mega firmware) on a PC — no ROS needed
 
-  python tools\\enc_live.py COM8          หมุนล้อด้วยมือ ดูว่า E ไหนนับ (Ctrl+C ออก)
-  python3 enc_live.py /dev/serial/by-id/usb-Arduino...    (บน Pi ใน container)
-  พิมพ์ทุก 0.25 วิ: ค่านับสะสม / rpm / นับพลาด ของ E1-E4 + โหมดของ Mega
-  ค่าต่อรอบตามวิธีนับที่ Mega บอกตอนบูต: enc=a2 / x2 = 720, enc=x4 = 1440
+  python tools\\enc_live.py COM8          turn the wheels by hand to see which E counts (Ctrl+C to quit)
+  python3 enc_live.py /dev/serial/by-id/usb-Arduino...    (on the Pi, inside the container)
+  prints every 0.25 s: cumulative count / rpm / missed counts of E1-E4 + the Mega's mode
+  counts per rev follow the counting mode the Mega reports at boot: enc=a2 / x2 = 720, enc=x4 = 1440
 """
 import sys
 import time
@@ -15,8 +15,8 @@ CPR = {"a2": 720, "x2": 720, "x4": 1440}
 
 def main():
     port = sys.argv[1] if len(sys.argv) > 1 else "COM8"
-    ser = serial.Serial(port, 115200, timeout=0.1)  # เปิดพอร์ต = Mega รีเซ็ต (relay ปิดตอนบูต)
-    print(f"{port}: หมุนล้อด้วยมือ ดูว่า encoder ตัวไหนนับ · Ctrl+C ออก")
+    ser = serial.Serial(port, 115200, timeout=0.1)  # opening the port resets the Mega (relays off during boot)
+    print(f"{port}: turn the wheels by hand to see which encoder counts · Ctrl+C to quit")
     mode = "?"
     cpr = 1440
     hist = []  # (t_ms, counts)
@@ -29,7 +29,7 @@ def main():
                 hist.clear()
                 cpr = next((v for k, v in CPR.items() if f"enc={k}" in line), 1440)
                 if "enc=a2" in line:
-                    print("  นับสาย A อย่างเดียว — หมุนด้วยมือตอนล้อหยุด ค่าจะเพิ่มทางเดียว (ทิศล่าสุดที่สั่งล้อ)")
+                    print("  counting the A wire only — turning a stopped wheel by hand counts one way only (last commanded direction)")
             elif line.startswith("MODE:"):
                 mode = line[5:]
             elif line.startswith("ENC "):
@@ -38,7 +38,7 @@ def main():
                     continue
                 v = [int(x) for x in p[1:]]
                 hist.append((v[0], v[1:5], v[5:9]))
-                hist = [h for h in hist if h[0] >= v[0] - 1000]  # rpm จาก 1 วิล่าสุด
+                hist = [h for h in hist if h[0] >= v[0] - 1000]  # rpm over the last 1 s
             now = time.monotonic()
             if hist and now - last_print >= 0.25:
                 last_print = now
@@ -47,7 +47,7 @@ def main():
                 cells = []
                 for i in range(4):
                     rpm = (c1[i] - c0[i]) / cpr * 60.0 / dt if dt > 0 else 0.0
-                    cells.append(f"E{i + 1} {c1[i]:+7d} {rpm:+6.1f}rpm" + (f" พลาด{e1[i]}" if e1[i] else ""))
+                    cells.append(f"E{i + 1} {c1[i]:+7d} {rpm:+6.1f}rpm" + (f" miss{e1[i]}" if e1[i] else ""))
                 print("\r" + "  ".join(cells) + f"  [{mode}]   ", end="", flush=True)
     except KeyboardInterrupt:
         print()

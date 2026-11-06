@@ -1,7 +1,7 @@
-"""ตำแหน่งถาด (กล่อง) จากป้าย ArUco ที่แปะกลางพื้นกล่อง — คณิตล้วน ไม่พึ่ง ROS (ทดสอบบน PC ได้)
+"""Tray position from an ArUco marker stuck in the middle of the tray floor — pure math, no ROS (testable on a PC)
 
-เฟรมป้าย (ตาม SOLVEPNP_IPPE_SQUARE / ArUco): จุดกลางป้าย, x = ขวาของป้าย, y = หัวป้าย (ขอบบนกระดาษ),
-z = ตั้งฉากพื้นกล่องชี้ขึ้นหากล้อง · หน่วยเมตร
+Marker frame (as in SOLVEPNP_IPPE_SQUARE / ArUco): origin at the marker centre, x = marker's right, y = marker's top
+(top edge of the paper), z = normal to the tray floor, pointing up towards the camera · units: metres
 """
 import cv2
 import numpy as np
@@ -10,13 +10,13 @@ from humanoi_vision.hand_eye import mat_to_quat, quat_to_mat
 
 
 def object_points(size):
-    """มุมป้าย 4 มุมในเฟรมป้าย เรียงตามลำดับมุมที่ ArUco คืน (บนซ้าย บนขวา ล่างขวา ล่างซ้าย)"""
+    """The 4 marker corners in the marker frame, in the order ArUco returns them (top-left, top-right, bottom-right, bottom-left)"""
     s = size / 2
     return np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], np.float64)
 
 
 def marker_pose(corners, K, D, size):
-    """มุมป้ายในภาพ (4x2 px) -> (R, t, คลาดตอนฉายกลับ px) ของป้ายในเฟรมกล้อง (optical)"""
+    """Marker corners in the image (4x2 px) -> (R, t, reprojection error px) of the marker in the camera (optical) frame"""
     c = np.asarray(corners, np.float64).reshape(4, 2)
     obj = object_points(size)
     ok, rvec, tvec = cv2.solvePnP(obj, c, K, D, flags=cv2.SOLVEPNP_IPPE_SQUARE)
@@ -28,16 +28,16 @@ def marker_pose(corners, K, D, size):
 
 
 def facing_camera(R, t, max_tilt_deg=70.0):
-    """ป้ายหันหน้าเข้ากล้องพอ (มองเฉียงมากไป = มุมที่ PnP คำนวณได้ไม่แม่น)"""
+    """The marker faces the camera enough (viewed too obliquely = the PnP orientation is inaccurate)"""
     n = R[:, 2]
     view = -np.asarray(t, float) / np.linalg.norm(t)
     return float(n @ view) >= np.cos(np.radians(max_tilt_deg))
 
 
 def average_pose(Rs, ts, reject_mm=10.0):
-    """เฉลี่ยหลายเฟรม ตัดเฟรมที่ตำแหน่งห่างค่ากลาง (median) เกิน reject_mm ทิ้ง
+    """Average several frames, dropping frames whose position is more than reject_mm from the median
 
-    -> (R, t, ค่าแกว่งของตำแหน่ง mm (ค่าสูงสุดจากค่าเฉลี่ย), จำนวนเฟรมที่ใช้) หรือ None ถ้าไม่มีเฟรม
+    -> (R, t, position spread mm (max distance from the mean), number of frames used) or None if no frames
     """
     if not len(ts):
         return None
@@ -48,7 +48,7 @@ def average_pose(Rs, ts, reject_mm=10.0):
         return None
     t = ts[keep].mean(0)
     qs = np.array([mat_to_quat(R) for R, k in zip(Rs, keep) if k])
-    qs *= np.sign(qs @ qs[0])[:, None]  # q กับ -q คือการหมุนเดียวกัน — จัดให้อยู่ฝั่งเดียวก่อนเฉลี่ย
+    qs *= np.sign(qs @ qs[0])[:, None]  # q and -q are the same rotation — put them on the same side before averaging
     q = qs.mean(0)
     q /= np.linalg.norm(q)
     spread = float(np.linalg.norm(ts[keep] - t, axis=1).max() * 1000)
@@ -67,13 +67,13 @@ def inv(T):
 
 
 def log_so3(R):
-    """เมทริกซ์หมุน -> เวกเตอร์หมุน (แกน × มุม rad)"""
+    """Rotation matrix -> rotation vector (axis × angle rad)"""
     c = np.clip((np.trace(R) - 1) / 2, -1.0, 1.0)
     th = np.arccos(c)
     w = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
     if th < 1e-9:
         return w / 2
-    if np.pi - th < 1e-6:  # ใกล้ 180°: เอาแกนจากคอลัมน์ที่ใหญ่สุดของ (R + I) / 2
+    if np.pi - th < 1e-6:  # near 180°: take the axis from the largest column of (R + I) / 2
         B = (R + np.eye(3)) / 2
         a = B[:, np.argmax(np.diag(B))]
         return th * a / np.linalg.norm(a)
@@ -89,16 +89,16 @@ def exp_so3(w):
     return np.eye(3) + np.sin(th) * K + (1 - np.cos(th)) * K @ K
 
 
-ANGLE_WEIGHT = 0.10  # m ต่อ rad — คลาดมุม 1 rad นับเท่าคลาดตำแหน่ง 10 cm (ประมาณระยะนิ้วถึงข้อมือ)
+ANGLE_WEIGHT = 0.10  # m per rad — 1 rad of angle error counts as 10 cm of position error (about finger-to-wrist distance)
 
 
 def _apply(T, x):
-    """ขยับ T เล็กน้อยด้วย x (rotvec 3 + translation 3)"""
+    """Nudge T by a small x (rotvec 3 + translation 3)"""
     return mat(exp_so3(x[:3]) @ T[:3, :3], T[:3, 3] + x[3:])
 
 
 def grasp_residuals(X, Y, As, Cs):
-    """ท่าจับที่ทำนาย X·C·Y เทียบกับที่สอนจริง A -> (คลาดตำแหน่ง m, คลาดมุม rad) ต่อครั้ง"""
+    """Predicted grasp pose X·C·Y vs the actually taught A -> (position error m, angle error rad) per sample"""
     pos, ang = [], []
     for A, C in zip(As, Cs):
         P = X @ C @ Y
@@ -108,17 +108,17 @@ def grasp_residuals(X, Y, As, Cs):
 
 
 def solve_grasp_camera(As, Cs, iters=60):
-    """สอนจับกล่องหลายตำแหน่ง -> หากล้องเทียบแขน X (ฐานแขน <- กล้อง) และจุดจับเทียบป้าย Y (ป้าย <- ข้อมือ)
+    """Tray grasps taught at several positions -> camera vs arm X (arm base <- camera) and grasp vs marker Y (marker <- wrist)
 
-    As = ท่าข้อมือ (link_6) ในเฟรมฐานแขนตอนจับหูกล่อง (4x4) · Cs = ป้ายในเฟรมกล้องตอนนั้น (4x4)
-    ความสัมพันธ์ A = X · C · Y (หาได้เมื่อกล่องเลื่อน 2 ทิศ และ/หรือหมุน ต่างกันพอ)
-    เริ่มจากจับคู่ตำแหน่ง (Kabsch ป้าย -> ข้อมือ) แล้ว Gauss-Newton ทั้ง 12 ค่า
-    -> (X, Y, คลาดตำแหน่งต่อครั้ง m, คลาดมุมต่อครั้ง rad, ค่าบอกว่าข้อมูลพอไหม (0..1))
+    As = wrist pose (link_6) in the arm base frame while grasping the tray handle (4x4) · Cs = marker in the camera frame then (4x4)
+    Relation A = X · C · Y (solvable when the tray is moved in 2 directions and/or rotated enough)
+    Starts from position matching (Kabsch marker -> wrist), then Gauss-Newton on all 12 values
+    -> (X, Y, position error per sample m, angle error per sample rad, data sufficiency score (0..1))
     """
     As, Cs = [np.asarray(a, float) for a in As], [np.asarray(c, float) for c in Cs]
     P = np.array([C[:3, 3] for C in Cs])
     Q = np.array([A[:3, 3] for A in As])
-    # ข้อมูลพอไหม: ป้ายต้องเลื่อนไปมากกว่าหนึ่งทิศ (ค่าเอกฐานลำดับ 2 เทียบลำดับ 1)
+    # enough data? the marker must move in more than one direction (2nd singular value vs the 1st)
     sv = np.linalg.svd(P - P.mean(0), compute_uv=False)
     spread_ok = float(sv[1] / sv[0]) if sv[0] > 1e-9 else 0.0
     R0 = _kabsch(P, Q)
@@ -159,15 +159,16 @@ def solve_grasp_camera(As, Cs, iters=60):
 
 
 def solve_contact_point(As, Cs, iters=80, p_prior=None, prior_sigma=0.05):
-    """สอนจับกล่องหลายครั้ง โดยข้อมือเอียงต่างกันได้ — ขอแค่ "จุดบนนิ้ว" แตะ "จุดเดิมบนหูกล่อง" ทุกครั้ง
+    """Tray grasps taught several times; the wrist tilt may differ — only "a point on the finger" must touch
+    "the same point on the tray handle" every time
 
-    จุดบนนิ้ว p (เฟรมข้อมือ link_6) = จุดบนหู q (เฟรมป้าย) ทุกครั้ง:  A·p = X·C·q
-    ไม่รู้ X (ฐานแขน <- กล้อง, 6 ค่า), p (3), q (3) = 12 ค่า · แต่ละครั้งให้ 3 สมการ -> ต้อง >= 5 ครั้ง
-    ข้อมือเอียงต่างกัน = หา p ได้, กล่องหมุนต่างกัน = หา q ได้ (ไม่หมุน: q กับตำแหน่งกล้องแยกไม่ออก
-    — ไม่มีผลถ้ากล่องวางตรงเหมือนตอนสอน)
-    p_prior = จุดแตะบนนิ้วโดยประมาณ (ขนาดมือจริง) ใส่เป็นข้อมูลอ่อนๆ ±prior_sigma — ข้อมูลหมุนน้อยจะไม่บิด p
-    ไปไกลเป็นเมตร (ข้อมูลหมุนพอ = ข้อมูลชนะค่านี้เอง)
-    -> (X, p, q, คลาดต่อครั้ง m, การกระจาย 0..1)
+    Finger point p (wrist frame link_6) = handle point q (marker frame) every time:  A·p = X·C·q
+    Unknowns X (arm base <- camera, 6 values), p (3), q (3) = 12 values · each sample gives 3 equations -> needs >= 5
+    Different wrist tilts = p is solvable, different tray rotations = q is solvable (no rotation: q and the camera
+    position can't be separated — no effect if the tray is placed straight as when taught)
+    p_prior = approximate touch point on the finger (real hand size), added as a soft constraint ±prior_sigma — data
+    with little rotation then can't push p metres away (with enough rotation the data outweighs it)
+    -> (X, p, q, error per sample m, spread 0..1)
     """
     As, Cs = [np.asarray(a, float) for a in As], [np.asarray(c, float) for c in Cs]
     P = np.array([C[:3, 3] for C in Cs])
@@ -176,9 +177,9 @@ def solve_contact_point(As, Cs, iters=80, p_prior=None, prior_sigma=0.05):
     spread_ok = float(sv[1] / sv[0]) if sv[0] > 1e-9 else 0.0
     R = _kabsch(P, Q)
     p0 = np.zeros(3) if p_prior is None else np.asarray(p_prior, float)
-    x = np.concatenate([np.zeros(3), Q.mean(0) - R @ P.mean(0), p0, np.zeros(3)])  # rotvec แก้ R, t, p, q
+    x = np.concatenate([np.zeros(3), Q.mean(0) - R @ P.mean(0), p0, np.zeros(3)])  # rotvec correction of R, t, p, q
     R0 = R
-    w_prior = 0.0 if p_prior is None else 0.003 / prior_sigma  # คลาดจาก p_prior เท่า sigma = คลาด 3 mm
+    w_prior = 0.0 if p_prior is None else 0.003 / prior_sigma  # off from p_prior by sigma = 3 mm of error
 
     def res(x):
         Rx = exp_so3(x[:3]) @ R0
@@ -207,14 +208,14 @@ def solve_contact_point(As, Cs, iters=80, p_prior=None, prior_sigma=0.05):
 
 
 def rot_deg(R_a, R_b):
-    """สองท่าหมุนต่างกันกี่องศา (รวมทุกแกน)"""
+    """Rotation difference between two poses in degrees (all axes combined)"""
     return float(np.degrees(np.linalg.norm(log_so3(np.asarray(R_a).T @ np.asarray(R_b)))))
 
 
 def same_wrist_touches(As, Cs, tol_deg=3.0):
-    """ท่าแตะที่ใช้กับทางลัดได้: ข้อมือมุมเดียวกัน และกล่องไม่หมุน (เลื่อนอย่างเดียว) — เลือกกลุ่มที่ใหญ่สุด
+    """Touch poses usable by the shortcut: same wrist orientation and tray not rotated (moved only) — picks the largest group
 
-    -> (ลำดับที่ใช้, {ลำดับที่ไม่ใช้: (ข้อมือหมุน องศา, กล่องหมุน องศา) เทียบกับกลุ่ม})
+    -> (indices used, {unused index: (wrist rotation deg, tray rotation deg) relative to the group})
     """
     As, Cs = [np.asarray(a, float) for a in As], [np.asarray(c, float) for c in Cs]
 
@@ -232,16 +233,19 @@ def same_wrist_touches(As, Cs, tol_deg=3.0):
 
 
 def _kabsch(P, Q):
-    """การหมุน R ที่ทำให้ Q - ค่าเฉลี่ย ≈ R · (P - ค่าเฉลี่ย)"""
+    """Rotation R such that Q - mean ≈ R · (P - mean)"""
     U, _, Vt = np.linalg.svd((P - P.mean(0)).T @ (Q - Q.mean(0)))
     return Vt.T @ np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]) @ U.T
 
 
 def delta_rotation(As, Cs):
-    """ทางลัด: ท่าแตะที่ข้อมือมุมเดิมทุกครั้ง (กล่องเลื่อนอย่างเดียว) -> ทิศของกล้องเทียบแขน R (ฐานแขน <- กล้อง)
+    """Shortcut: touch poses with the same wrist orientation every time (tray moved only) -> camera orientation
+    vs the arm R (arm base <- camera)
 
-    ข้อมือมุมเดิม + จุดแตะเดิม: ข้อมือเลื่อน = R · ป้ายเลื่อน (ไม่ต้องรู้ตำแหน่งกล้อง ไม่ต้องรู้จุดแตะบนนิ้ว)
-    -> (R, คลาดต่อครั้ง m, การกระจาย 0..1, R แกว่งกี่องศาเมื่อตัดทีละครั้ง (nan ถ้าไม่ถึง 4 ครั้ง))
+    Same wrist orientation + same touch point: wrist shift = R · marker shift (no need to know the camera position
+    or the touch point on the finger)
+    -> (R, error per sample m, spread 0..1, how many degrees R wobbles leaving out one sample at a time
+    (nan if fewer than 4 samples))
     """
     P = np.array([np.asarray(C, float)[:3, 3] for C in Cs])
     Q = np.array([np.asarray(A, float)[:3, 3] for A in As])
@@ -255,9 +259,9 @@ def delta_rotation(As, Cs):
 
 
 def delta_grasp(R, A_grasp, C_grasp, C_new):
-    """ทางลัด: ท่าจับที่สอนไว้ (ข้อมือ A ตอนป้ายอยู่ C) ย้ายตามป้ายที่เลื่อนไป — ข้อมือคงมุมเดิม
-    กล่องหมุน θ ไม่ถูกชดเชย: หูกล่อง (~13 cm จากป้าย) คลาด ~θ·13 cm
-    -> (ข้อมือเป้าหมาย 4x4, กล่องเลื่อน m, กล่องหมุน องศา)"""
+    """Shortcut: shift the taught grasp pose (wrist A when the marker was at C) by the marker's shift — wrist keeps
+    its orientation. Tray rotation θ is not compensated: the tray handle (~13 cm from the marker) is off by ~θ·13 cm
+    -> (target wrist 4x4, tray shift m, tray rotation deg)"""
     d = R @ (np.asarray(C_new, float)[:3, 3] - np.asarray(C_grasp, float)[:3, 3])
     T = np.array(A_grasp, float)
     T[:3, 3] += d
@@ -265,13 +269,14 @@ def delta_grasp(R, A_grasp, C_grasp, C_new):
 
 
 def nearest_grasp(Cs, Gs, C_new):
-    """ท่าจับที่สอนไว้ซึ่งกล่องวางใกล้ตำแหน่งใหม่ที่สุด (Gs = ท่าข้อมือเทียบป้ายของแต่ละครั้ง) -> ข้อมือ = X·C_new·G"""
+    """The taught grasp pose whose tray was placed nearest the new position (Gs = wrist pose vs marker per sample)
+    -> wrist = X·C_new·G"""
     d = [np.linalg.norm(C[:3, 3] - C_new[:3, 3]) + 0.1 * np.linalg.norm(log_so3(C[:3, :3].T @ C_new[:3, :3]))
          for C in Cs]
     return Gs[int(np.argmin(d))], int(np.argmin(d))
 
 
 def turn_deg(R_a, R_b):
-    """กล่องหมุนต่างกันกี่องศารอบแกนตั้งฉากพื้นกล่อง (z ของป้าย) — ไว้บอกว่าวางเบี้ยวจากตอนสอนเท่าไหร่"""
-    x_b = R_a.T @ R_b[:, 0]  # แกน x ของ b ในเฟรมป้าย a
+    """Tray rotation difference in degrees about the tray floor normal (marker z) — how skewed it is vs when taught"""
+    x_b = R_a.T @ R_b[:, 0]  # x axis of b in marker frame a
     return float(np.degrees(np.arctan2(x_b[1], x_b[0])))

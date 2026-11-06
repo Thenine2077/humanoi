@@ -1,19 +1,19 @@
 <?xml version="1.0"?>
-<!-- หุ่น Humanoi เต็มตัวสำหรับ Gazebo = ฐาน mecanum + เสา หัว กล้อง + แขน AR4 สองข้าง + มือ AmazingHand
+<!-- Full Humanoi robot for Gazebo = mecanum base + mast, head, camera + two AR4 arms + AmazingHand hands
 
-  ประกอบจากไฟล์ที่ใช้กับของจริงทั้งหมด แก้ขนาดที่ต้นทางที่เดียว:
-    - mecanum_base.urdf.xacro         (ของเรา — แผ่นฐาน ล้อ ไลดาร์ ปลั๊กอิน gz ของฐาน)
-    - ar_dual/urdf/humanoi_upper.xacro (ของเรา ใน repo ar4 — เสา หัว กล้อง สองแขน มือ: ไฟล์เดียวกับระบบแขนจริง)
-    - ar_dual/urdf/arm_control.xacro   (ros2_control ต่อแขน — ใช้แบบ gz ที่นี่)
-    - config/camera_to_left_arm.yaml   (ตำแหน่งกล้องจาก hand-eye calibration — ไฟล์เดียวกับที่ yolo.launch.py ใช้)
+  Assembled entirely from the files used on the real robot, so dimensions are edited in one place at the source:
+    - mecanum_base.urdf.xacro         (ours — base plate, wheels, lidar, base gz plugins)
+    - ar_dual/urdf/humanoi_upper.xacro (ours, in the ar4 repo — mast, head, camera, both arms, hands: same file as the real-arm setup)
+    - ar_dual/urdf/arm_control.xacro   (ros2_control per arm — the gz variant here)
+    - config/camera_to_left_arm.yaml   (camera pose from hand-eye calibration — the same file yolo.launch.py uses)
 
     xacro humanoi_full.urdf.xacro
 
-  แขนสั่งด้วย left_arm_controller / right_arm_controller ชื่อเดียวกับแขนจริง (ar_dual/config/controllers.yaml)
-  MoveIt + ตัวเล่นโปรแกรม (ar_program) จึงใช้กับซิมได้เลยโดยไม่ต้องแก้
+  The arms are driven by left_arm_controller / right_arm_controller, the same names as the real arms (ar_dual/config/controllers.yaml),
+  so MoveIt + the program player (ar_program) work with the sim unchanged
 
-  ⚠️ ฐานยังขับด้วยปลั๊กอิน VelocityControl แบบ kinematic (ล้อไม่หมุนจริง) — ฐานไม่เอียง/ไม่คว่ำ
-     ตามน้ำหนักแขน ใช้ดูท่า ระยะเอื้อม การชน และภาพกล้องได้ แต่ยังตอบเรื่องเสถียรภาพไม่ได้
+  ⚠️ The base is still driven by the kinematic VelocityControl plugin (wheels don't really spin) — the base doesn't tilt/tip over
+     under the arms' weight. Good for checking poses, reach, collisions and camera images, but it can't answer stability questions yet
 -->
 <robot xmlns:xacro="http://wiki.ros.org/xacro" name="humanoi">
 
@@ -24,8 +24,8 @@
   <xacro:include filename="$(find ar_dual)/urdf/humanoi_upper.xacro"/>
   <xacro:include filename="$(find ar_dual)/urdf/arm_control.xacro"/>
 
-  <!-- ลำตัวบน: เสาอยู่กึ่งกลางฐานทั้งหน้า-หลัง (หน้าเสาห่างขอบหน้าฐาน 20.5 cm = G, ฐานยาว 51 cm)
-       และซ้าย-ขวา · หัวไหล่สูงจากพื้น up_shoulder_z -->
+  <!-- Upper body: the mast is centered on the base front-back (mast front 20.5 cm from the base front edge = G, base 51 cm long)
+       and left-right · shoulder height above the floor = up_shoulder_z -->
   <joint name="torso_joint" type="fixed">
     <parent link="chassis_link"/>
     <child link="torso"/>
@@ -35,12 +35,12 @@
   <xacro:arm_control prefix="left_" hw="gz"/>
   <xacro:arm_control prefix="right_" hw="gz"/>
 
-  <!-- ===================== กล้อง Astra Pro จำลอง =====================
-       camera_link อยู่ตรงตำแหน่งที่ hand-eye calibration วัดได้ (เทียบฐานแขนซ้าย)
-       ภาพสี 640x480 ค่าเลนส์ที่ calibrate จริง (config/astra_color.yaml): fx 631.98 fy 633.19 cx 321.59 cy 229.81
-       horizontal_fov = 2·atan(320/631.98) — ไม่รวมความบิดเบี้ยวเลนส์ (k1, k2)
-       ความลึก 0.6–8 m เหมือนตัวจริง (ใกล้กว่า 0.6 m วัดไม่ได้)
-       สมมติว่าเฟรมภาพสีของไดรเวอร์จริงทับกับ camera_link (ไดรเวอร์ไม่มีค่าโรงงานของกล้องตัวนี้) -->
+  <!-- ===================== Simulated Astra Pro camera =====================
+       camera_link sits where the hand-eye calibration measured it (relative to the left arm base)
+       color 640x480 with the real calibrated intrinsics (config/astra_color.yaml): fx 631.98 fy 633.19 cx 321.59 cy 229.81
+       horizontal_fov = 2·atan(320/631.98) — lens distortion (k1, k2) not included
+       depth 0.6–8 m like the real camera (nothing closer than 0.6 m can be measured)
+       assumes the real driver's color frame coincides with camera_link (the driver has no factory values for this camera) -->
   <xacro:property name="cam_file" value="$(arg camera_yaml)"/>
   <xacro:property name="cam" value="${xacro.load_yaml(cam_file)}"/>
   <xacro:property name="cam_roll"
@@ -64,7 +64,7 @@
   <link name="camera_color_optical_frame"/>
 
   <gazebo reference="camera_link">
-    <!-- gz มองตามแกน +X ของ camera_link · ข้อความใน ROS ใช้เฟรม optical แบบเดียวกับไดรเวอร์จริง -->
+    <!-- gz looks along camera_link's +X axis · ROS messages use the optical frame, same as the real driver -->
     <sensor name="astra" type="rgbd_camera">
       <update_rate>15</update_rate>
       <always_on>1</always_on>

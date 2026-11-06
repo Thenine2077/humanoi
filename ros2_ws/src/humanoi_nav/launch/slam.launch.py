@@ -1,16 +1,16 @@
-"""SLAM (slam_toolbox online async) — สร้างแผนที่จาก /scan ระหว่างขับหุ่น
+"""SLAM (slam_toolbox online async) — builds a map from /scan while you drive the robot
 
-  # หน้าต่าง 1
+  # window 1
   ros2 launch humanoi_description sim.launch.py world:=room rviz:=true
-  # หน้าต่าง 2
+  # window 2
   ros2 launch humanoi_nav slam.launch.py
-  # หน้าต่าง 3
+  # window 3
   ros2 run humanoi_teleop keyboard_teleop
 
-ขับให้ทั่วห้อง แล้วเซฟแผนที่:
+Drive around the whole room, then save the map:
   ros2 run nav2_map_server map_saver_cli -f src/humanoi_nav/maps/room --ros-args -p use_sim_time:=true
 
-ใช้ launch ของ slam_toolbox เอง (จัดการ lifecycle configure/activate ให้)
+Uses slam_toolbox's own launch file (it handles the configure/activate lifecycle)
 """
 import os
 

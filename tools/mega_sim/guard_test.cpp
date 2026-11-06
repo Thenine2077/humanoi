@@ -1,6 +1,6 @@
-// ทดสอบ firmware/humanoi_base_mega/guard.h บน PC
-//   ./guard_test            รันชุดทดสอบ
-//   ./guard_test dirs FBSF  พิมพ์บิตทิศของชุดคำสั่งล้อ (ให้ test_guard_e2e.py เทียบกับสูตรฝั่ง relay_bridge)
+// Tests firmware/humanoi_base_mega/guard.h on a PC
+//   ./guard_test            run the test suite
+//   ./guard_test dirs FBSF  print the direction bits of a wheel-command set (for test_guard_e2e.py to compare with the relay_bridge formula)
 #include <cstdio>
 #include <cstring>
 
@@ -25,7 +25,7 @@ static uint8_t dirs(const char *s) {
   return motionDirs(w);
 }
 
-// คันโยกรีโมท -> ทิศล้อ ตามสูตรใน humanoi_base_mega.ino (drive/strafe/rotate เต็มคันโยก)
+// RC sticks -> wheel directions, per the formula in humanoi_base_mega.ino (full-stick drive/strafe/rotate)
 static uint8_t rcDirs(int drive, int strafe, int rotate) {
   int mix[4] = {drive + strafe + rotate, drive - strafe - rotate, drive - strafe + rotate, drive + strafe - rotate};
   int8_t w[4];
@@ -39,19 +39,19 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  // ทิศจากชุดล้อ
+  // directions from wheel sets
   CHECK(dirs("SSSS") == 0);
   CHECK(dirs("FFFF") == G_FWD);
   CHECK(dirs("BBBB") == G_BACK);
   CHECK(dirs("BFFB") == G_LEFT);
   CHECK(dirs("FBBF") == G_RIGHT);
-  CHECK(dirs("BFBF") == G_TURN);   // หมุนซ้าย
-  CHECK(dirs("FBFB") == G_TURN);   // หมุนขวา
-  CHECK(dirs("FSSF") == (G_FWD | G_RIGHT));  // เฉียงหน้าขวา
-  CHECK(dirs("FSSS") == (G_FWD | G_RIGHT | G_TURN));  // ล้อเดียว
-  CHECK(dirs("FFBB") == G_ALL);    // ล้อสู้กันเอง ทิศรวมศูนย์ = ไม่รู้
+  CHECK(dirs("BFBF") == G_TURN);   // turn left
+  CHECK(dirs("FBFB") == G_TURN);   // turn right
+  CHECK(dirs("FSSF") == (G_FWD | G_RIGHT));  // diagonal forward-right
+  CHECK(dirs("FSSS") == (G_FWD | G_RIGHT | G_TURN));  // single wheel
+  CHECK(dirs("FFBB") == G_ALL);    // wheels fighting each other, net zero = unknown
 
-  // คันโยกรีโมท: CH2 ขึ้น = หน้า, CH1 ขวา = สไลด์ขวา, CH4 = หมุน
+  // RC sticks: CH2 up = forward, CH1 right = strafe right, CH4 = rotate
   CHECK(rcDirs(1, 0, 0) == G_FWD);
   CHECK(rcDirs(-1, 0, 0) == G_BACK);
   CHECK(rcDirs(0, 1, 0) == G_RIGHT);
@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
   CHECK(rcDirs(0, 0, 1) == G_TURN);
   CHECK(rcDirs(1, 1, 0) == (G_FWD | G_RIGHT));
 
-  // ทุกชุด 81 แบบ: ห้ามหมด = หยุดทุกชุดที่ล้อหมุน · ไม่ห้าม = ไปได้ทุกชุด
+  // all 81 sets: block all = stop every set with a turning wheel · block none = every set passes
   Guard all;
   all.onMessage(G_ALL, 0);
   Guard none;
@@ -76,26 +76,26 @@ int main(int argc, char **argv) {
     CHECK(none.blocks(w) == 0);
   }
 
-  // สถานะ
+  // state
   Guard g;
   int8_t fwd[4], back[4];
   pattern("FFFF", fwd);
   pattern("BBBB", back);
-  CHECK(g.state == GUARD_OFF && g.blocks(fwd) == 0);            // บูต: ยังไม่ได้ยิน Pi = ไม่กัน
-  CHECK(!g.tick(10000, 500, true));                             // OFF ไม่หมดเวลา
-  CHECK(g.onMessage(G_FWD, 1000));                              // เปลี่ยน -> รายงาน
-  CHECK(!g.onMessage(G_FWD, 1050));                             // ค่าเดิม -> ไม่รายงานซ้ำ
+  CHECK(g.state == GUARD_OFF && g.blocks(fwd) == 0);            // boot: Pi not heard yet = no guard
+  CHECK(!g.tick(10000, 500, true));                             // OFF never times out
+  CHECK(g.onMessage(G_FWD, 1000));                              // changed -> report
+  CHECK(!g.onMessage(G_FWD, 1050));                             // same value -> no repeat report
   CHECK(g.blocks(fwd) == G_FWD && g.blocks(back) == 0);
-  CHECK(!g.tick(1550, 500, true));                              // 500 ms พอดี ยังไม่หาย
-  CHECK(g.tick(1551, 500, true) && g.state == GUARD_LOST);      // เงียบเกิน -> LOST
-  CHECK(g.blocks(back) == G_BACK);                              // LOST ห้ามทุกทิศ
-  CHECK(g.release() && g.state == GUARD_OFF);                   // SWA ปลด
+  CHECK(!g.tick(1550, 500, true));                              // exactly 500 ms, not lost yet
+  CHECK(g.tick(1551, 500, true) && g.state == GUARD_LOST);      // silent too long -> LOST
+  CHECK(g.blocks(back) == G_BACK);                              // LOST blocks all directions
+  CHECK(g.release() && g.state == GUARD_OFF);                   // SWA release
   CHECK(g.blocks(fwd) == 0);
-  CHECK(!g.release());                                          // OFF แล้วปลดซ้ำไม่มีผล
-  CHECK(g.onMessage(0, 3000) && g.state == GUARD_ON);           // Pi กลับมา -> ON
-  CHECK(!g.release() && g.state == GUARD_ON);                   // ON ปลดด้วย SWA ไม่ได้
+  CHECK(!g.release());                                          // releasing again while OFF does nothing
+  CHECK(g.onMessage(0, 3000) && g.state == GUARD_ON);           // Pi back -> ON
+  CHECK(!g.release() && g.state == GUARD_ON);                   // ON can't be released with SWA
   CHECK(g.onMessage(-1, 3100) && g.state == GUARD_OFF);         // "G OFF"
-  CHECK(!g.tick(9000, 500, true));                              // OFF ไม่กลายเป็น LOST
+  CHECK(!g.tick(9000, 500, true));                              // OFF doesn't turn into LOST
   g.onMessage(G_TURN, 10000);
   CHECK(g.tick(10501, 500, false) && g.state == GUARD_OFF);     // GUARD_LOST_STOPS = false -> OFF
   g.onMessage(5, 20000);
@@ -105,6 +105,6 @@ int main(int argc, char **argv) {
     printf("guard_test: %d FAIL\n", fails);
     return 1;
   }
-  printf("guard_test: ผ่านทั้งหมด\n");
+  printf("guard_test: all passed\n");
   return 0;
 }

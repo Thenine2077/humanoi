@@ -1,176 +1,176 @@
-# โชว์หยิบกล่อง A → B (`arm show`)
+# Tray A → B show (`arm show`)
 
-คนคุมเล่นโชว์ **ทีละรอบด้วยรีโมท**: หุ่นหยิบกล่องที่โต๊ะ A ด้วยกล้อง → พับแขนถือกล่อง → รอคนคุมยืนยัน →
-ฐานวิ่งไปโต๊ะ B → เข้าจอด → วางกล่อง → (ท่าโชว์) → กลับมาจอดที่ A · ใช้**แขนซ้าย** (แขนที่ calibrate กล้องแล้ว)
+The operator runs the show **one round at a time from the remote**: the robot picks the tray at table A using the camera → folds the arm holding the tray → waits for the operator to confirm →
+the base drives to table B → docks → places the tray → (show pose) → returns and docks at A · uses the **left arm** (the arm with camera calibration done)
 
 ```
-arm up left ab          เปิดทุกอย่างใน tmux (lidar ฐาน แขน player กล้อง โชว์) — เน็ตหลุดก็ไม่ตาย
-SWB โยกลง               เริ่มรอบ · ยืนยันขั้นรอ · ทำต่อหลังหยุด / ลองใหม่หลังพัง
-SWD โยกลง               หยุดทันที (ฐาน + แขนค้างท่า ไม่ตัดไฟ) · โยกอีกครั้งตอนหยุดอยู่ = จบรอบนี้
-arm down                ปิดทั้งชุด
+arm up left ab          start everything in tmux (lidar, base, arms, player, camera, show) — survives a network drop
+SWB flip down           start a round · confirm a waiting step · continue after a stop / retry after a failure
+SWD flip down           stop immediately (base + arm hold pose, power stays on) · flip again while stopped = end this round
+arm down                shut down the whole stack
 ```
 
-ต่อยอดจาก `arm mission` (docs/MISSION.md) — ความปลอดภัยชุดเดียวกันทั้งหมด (แขนต้องพับก่อนฐานวิ่ง · lidar
-กันชนสองชั้น · รีโมทแย่งคุมได้ทุกเมื่อ) เพิ่ม: คุมทีละรอบ หยุดแล้วทำต่อได้ เส้นทางสอนหน้างาน เข้าจอดด้วย lidar บันทึกทุกรอบ
+Builds on `arm mission` (docs/MISSION.md) — all the same safety (arm must be folded before the base drives · two-layer lidar
+guard · the remote can take over at any time) plus: one round at a time, stop and continue, routes taught on site, lidar docking, every round logged
 
-## หนึ่งรอบของโชว์ `ab`
+## One round of the `ab` show
 
-| # | ขั้น | หุ่นทำอะไร | ถ้าพัง |
+| # | Step | What the robot does | On failure |
 |---|---|---|---|
-| 1 | `say` | ขึ้นข้อความให้คนดู (`/show/say`) | — |
-| 2 | `pick: left` | ยกแขน `pick_ready_L` → หากล่องด้วยกล้อง → หยิบ | ลองใหม่เอง 1 ครั้ง แล้วรอคนคุม |
-| 3 | `program` | แขนพับถือกล่อง `carry_L` | รอคนคุม |
-| 4 | `confirm` | **รอ SWB** — คนคุมดูทางไป B ว่าโล่ง | — |
-| 5 | `undock: A` | ถอยออกจากโต๊ะ A ไปจุดเริ่มเส้นทาง | รอคนคุม |
-| 6 | `route: A_to_B` | วิ่งตามเส้นทางที่สอนไว้ | มีคนขวาง = หยุดรอ (เกิน 15 วิ รอคนคุม) |
-| 7 | `dock: B` | เดินหน้าจน lidar เห็นโต๊ะ B ห่างเท่าที่จดไว้ | รอคนคุม |
-| 8–10 | `program` `hand` `program` | วาง `place_B` → มือปล่อย → พับ `stow_L` | รอคนคุม |
-| 11–13 | `say` `program: show_B` | ท่าโชว์ (ยังไม่มีโปรแกรม = ข้ามเอง) | ข้าม |
-| 14–17 | `confirm` `undock: B` `route: B_to_A` `dock: A` | รอ SWB → กลับมาจอดที่ A | เหมือนขาไป |
+| 1 | `say` | Shows a message to the audience (`/show/say`) | — |
+| 2 | `pick: left` | Raises the arm to `pick_ready_L` → finds the tray with the camera → picks | Retries once by itself, then waits for the operator |
+| 3 | `program` | Arm folds holding the tray, `carry_L` | Waits for the operator |
+| 4 | `confirm` | **Waits for SWB** — the operator checks the path to B is clear | — |
+| 5 | `undock: A` | Backs away from table A to the start of the route | Waits for the operator |
+| 6 | `route: A_to_B` | Drives the taught route | Someone in the way = stop and wait (over 15 s, waits for the operator) |
+| 7 | `dock: B` | Drives forward until the lidar sees table B at the recorded distance | Waits for the operator |
+| 8–10 | `program` `hand` `program` | Place `place_B` → hand releases → fold `stow_L` | Waits for the operator |
+| 11–13 | `say` `program: show_B` | Show pose (no program yet = skipped automatically) | Skip |
+| 14–17 | `confirm` `undock: B` `route: B_to_A` `dock: A` | Wait for SWB → return and dock at A | Same as the outbound leg |
 
-จบรอบ: หุ่นจอดที่ A กล่องอยู่ที่ B — **คนยกกล่องกลับ A** ก่อนรอบถัดไป
-(ซ้อมแล้วพลาดน้อย ค่อยเพิ่มโชว์ให้หุ่นหยิบกลับเอง — แก้ `shows.yaml` ได้เลย ไม่ต้อง build)
+End of round: the robot is docked at A and the tray is at B — **a person carries the tray back to A** before the next round
+(once rehearsals show few failures, add a show where the robot picks it back itself — just edit `shows.yaml`, no build needed)
 
-โชว์ซ้อมแยกส่วน: `arm show pick_only` (หยิบ-วางคืนที่ A ไม่ใช้ฐาน) · `arm show drive_only` (ฐานไป-กลับ แขนพับ)
+Rehearsal shows for parts: `arm show pick_only` (pick and put back at A, no base) · `arm show drive_only` (base out and back, arm folded)
 
-## คุมโชว์
+## Running the show
 
-| ตอนนี้ | SWB / Enter | SWD / `s` | `q` |
+| State | SWB / Enter | SWD / `s` | `q` |
 |---|---|---|---|
-| รอเริ่ม | เช็กระบบ → เริ่มรอบ | — | ออก |
-| กำลังทำขั้น | — | **หยุดทันที** | หยุด + ออก |
-| รอยืนยัน (`confirm`) | ไปต่อ | หยุด | ออก |
-| หยุดอยู่ (หลัง SWD) | ทำขั้นนี้ต่อ (ฐานวิ่ง**เฉพาะระยะที่เหลือ**) | จบรอบนี้ | ออก |
-| ขั้นพัง | ลองขั้นนี้ใหม่ | จบรอบนี้ | ออก |
+| Waiting to start | System check → start round | — | Quit |
+| Running a step | — | **Stop immediately** | Stop + quit |
+| Waiting for confirmation (`confirm`) | Continue | Stop | Quit |
+| Stopped (after SWD) | Continue this step (the base drives **only the remaining distance**) | End this round | Quit |
+| Step failed | Retry this step | End this round | Quit |
 
-- กดเริ่มรอบ = เช็กระบบก่อนทุกครั้ง (ท่า เส้นทาง ระยะจอด โปรแกรมที่ต้องเปิด odometry lidar โหมด Mega กล้องเห็นกล่อง)
-  ไม่ผ่าน = ไม่ขยับ บอกว่าต้องแก้อะไร แก้แล้วโยก SWB ใหม่
-- **จบกลางรอบ** → รอบใหม่เริ่มขั้นแรกเสมอ: ขับรีโมทพาหุ่นกลับมาจอดหน้าโต๊ะ A แขนว่าง/พับ กล่องวางที่ A ก่อน
-- รีโมทแย่งคุมได้ทุกเมื่อ (ขยับคันโยก / ปลด SWA) — ฐานหยุด ขั้นนั้นพัง แล้วรอคนคุม (ยก SWA ขึ้นแล้วลง ปล่อยคันโยก → SWB = ลองใหม่)
-- สวิตช์นับเฉพาะ "โยกลงจากบน" — ค้างลงไว้ไม่สั่งซ้ำ · เห็นหน้าจอโชว์: `tmux attach -t humanoi`
+- Starting a round = a system check every time (poses, routes, dock distances, required programs running, odometry, lidar, Mega mode, camera sees the tray)
+  Fails = no motion, and it tells you what to fix; fix it, then flip SWB again
+- **Ending mid-round** → the next round always starts from the first step: drive the robot back by remote and dock it in front of table A, arm empty/folded, tray placed at A first
+- The remote can take over at any time (move a stick / release SWA) — the base stops, that step fails, then it waits for the operator (flip SWA up then down, release the stick → SWB = retry)
+- Switches count only a "flip down from up" — holding one down doesn't repeat · to see the show screen: `tmux attach -t humanoi`
 
-## ก่อนวันงาน (ที่ออฟฟิศ — ต้องมีเน็ต)
+## Before the event day (at the office — needs internet)
 
-1. **ติดตั้ง tmux** (ครั้งเดียว): `sudo apt install tmux`
-2. **เครือข่าย** — ตั้งตาม [เครือข่ายในงาน](#เครือข่ายในงาน) ให้ครบ แล้วลองทุกทางที่ออฟฟิศ
-3. **ยึดกล้องให้แน่น** แล้ว calibrate กล้องใหม่: `arm tray-teach left` (ขยับกล้องแม้นิดเดียว = ต้องทำใหม่)
-4. **สอนท่าแขนซ้าย** (ชื่อตาม `config/shows.yaml`):
+1. **Install tmux** (once): `sudo apt install tmux`
+2. **Network** — set up everything under [Event network](#event-network), then try every option at the office
+3. **Fix the camera firmly in place**, then recalibrate the camera: `arm tray-teach left` (if the camera moves even slightly = redo it)
+4. **Teach the left arm poses** (names as in `config/shows.yaml`):
    ```
-   arm teach left pick_ready_L    แขนยกสูงเหนือกล่อง (ก่อนหยิบทุกครั้ง ทางไปไม่กวาดโดนกล่อง)
-   arm teach left carry_L         ถือกล่องแนบตัว ศูนย์ถ่วงต่ำ ไม่ยื่นนอกฐาน (ฐานวิ่งท่านี้)
-   arm teach left stow_L          แขนพับ มือว่าง (ฐานวิ่งท่านี้)
-   arm teach left place_B         วางกล่องบนโต๊ะ B — สอนใหม่หน้างาน (ความสูงโต๊ะไม่รู้)
+   arm teach left pick_ready_L    arm raised high above the tray (before every pick, so the approach doesn't sweep into the tray)
+   arm teach left carry_L         holding the tray close to the body, low center of gravity, nothing sticking out past the base (the base drives in this pose)
+   arm teach left stow_L          arm folded, hand empty (the base drives in this pose)
+   arm teach left place_B         place the tray on table B — reteach on site (table height unknown)
    ```
-   เช็ก `arm j1-load left` — ท่าที่ใช้ทุกรอบควรไม่เกิน 100% (เกิน = J1 เสี่ยงรูด)
-   ท่าโชว์หลังวาง: โปรแกรม `show_B` (`arm program show_B ...`) — ไม่มีก็เล่นได้
-5. **ซ้อมทั้งชุดที่ออฟฟิศ** ด้วยโต๊ะสองตัว ตามขั้น [ตั้งหน้างาน](#ตั้งหน้างาน-12-ชั่วโมง) ทุกข้อ จับเวลาไว้
-6. **ทดสอบตัวโปรแกรม** (ไม่ขยับของจริง ~8 นาที): `arm show test` — ต้องผ่านทุกข้อ
+   Check `arm j1-load left` — poses used every round should not exceed 100% (over = risk of J1 slipping)
+   Show pose after placing: program `show_B` (`arm program show_B ...`) — the show runs without it
+5. **Rehearse the whole thing at the office** with two tables, following every step of [On-site setup](#on-site-setup-12-hours), and time it
+6. **Test the software** (no real motion, ~8 minutes): `arm show test` — every test must pass
 
-## ตั้งหน้างาน (1–2 ชั่วโมง)
+## On-site setup (1–2 hours)
 
-| เวลา | ทำอะไร | คำสั่ง |
+| Time | Task | Command |
 |---|---|---|
-| 0:00 | วางโต๊ะ A / B · ทางระหว่างโต๊ะกว้าง ≥ 1 m · เปิดไฟหุ่น · เข้า Pi ได้ทางไหน | `bash ~/Humanoi/scripts/show-net.sh status` |
-| 0:10 | calibrate แขนซ้าย (รอบแขนโล่ง ทีละขั้น — กด Enter ทีละข้อ ติดมือไว้ได้) | `arm calibrate left` |
-| 0:20 | เปิดทุกอย่าง **ยกเว้นโชว์** | `arm up left none` |
-| 0:25 | **จอดที่ A**: ขับรีโมทให้แขนหยิบกล่องได้สบาย → เช็กกล้องกับแขน → จดระยะจอด | `arm show verify left` · `arm show dock-save A` |
-| 0:40 | **สอนเส้นทาง**: ถอยออกจาก A ~0.3 m (ตรงที่หมุนตัวได้ไม่ชนโต๊ะ) → บันทึก → ขับไป B ทีละขา → หยุด**หันหน้าเข้าโต๊ะ B ห่าง 0.45–0.7 m** → Enter | `arm drive back 0.3` · `arm show route-record A_to_B` |
-| 0:55 | **จอดที่ B**: ขับรีโมทเดินหน้าช้าๆ จนถึงที่วางกล่อง → จดระยะ | `arm show dock-save B` |
-| 1:00 | สอนท่าวางที่ B แล้วพับ | `arm moveit` → `arm teach left place_B` |
-| 1:10 | เช็ก → ซ้อมฐาน 2 รอบ → ซ้อมหยิบ → ซ้อมเต็ม 2–3 รอบ | `arm show check ab` · `arm show drive_only` · `arm show pick_only` · `arm show ab` |
-| 1:40 | เปิดโชว์จริง | `arm up left ab` |
+| 0:00 | Place tables A / B · path between the tables ≥ 1 m wide · power on the robot · find a way into the Pi | `bash ~/Humanoi/scripts/show-net.sh status` |
+| 0:10 | Calibrate the left arm (area around the arm clear, step by step — press Enter for each joint, safe with the hand attached) | `arm calibrate left` |
+| 0:20 | Start everything **except the show** | `arm up left none` |
+| 0:25 | **Dock at A**: drive by remote until the arm can comfortably pick the tray → check camera vs arm → record the dock distance | `arm show verify left` · `arm show dock-save A` |
+| 0:40 | **Teach the route**: back away from A ~0.3 m (where it can turn without hitting the table) → record → drive to B one leg at a time → stop **facing table B, 0.45–0.7 m away** → Enter | `arm drive back 0.3` · `arm show route-record A_to_B` |
+| 0:55 | **Dock at B**: drive forward slowly by remote to the placing spot → record the distance | `arm show dock-save B` |
+| 1:00 | Teach the place pose at B, then fold | `arm moveit` → `arm teach left place_B` |
+| 1:10 | Check → rehearse the base 2 rounds → rehearse the pick → full rehearsal 2–3 rounds | `arm show check ab` · `arm show drive_only` · `arm show pick_only` · `arm show ab` |
+| 1:40 | Start the real show | `arm up left ab` |
 
-ขากลับ `B_to_A` ได้ให้เองตอนสอน `A_to_B` (หมุน 180° → ย้อนขา → หมุน 180°) · ระยะถอยออกจากโต๊ะ (`undock`)
-จดให้เองด้วย = ตอนเริ่มเส้นทางห่างโต๊ะ A เท่าไหร่ / ตอนจบห่างโต๊ะ B เท่าไหร่ — ขากลับจึงเริ่มตรงจุดเดิมพอดี
+The return route `B_to_A` is generated for you when teaching `A_to_B` (turn 180° → legs reversed → turn 180°) · the back-away distance from each table (`undock`)
+is recorded for you too = how far the route start is from table A / how far the route end is from table B — so the return leg starts exactly at the same spot
 
-### กติกาเส้นทาง
+### Route rules
 
-- **ขับทีละอย่าง**: วิ่งตรง (หน้า / หลัง / สไลด์) **หรือ** หมุนอยู่กับที่ — หยุดนิ่ง ~1 วิ = จบขา
-  โปรแกรมพิมพ์ขาที่จดได้ทุกครั้ง · `u` = ลบขาล่าสุด ขับใหม่ · `q` = ยกเลิก
-  ขาไหนขึ้น ⚠ (หัวหมุนระหว่างวิ่งตรง / เบี้ยวข้างมาก) = ลบแล้วขับใหม่
-- **ใช้เดินหน้ากับหมุน** เป็นหลัก — ฐานถอยหลังยังวิ่งไม่ตรง (ขากลับสร้างจากเดินหน้าทั้งหมด)
-- **จบเส้นทางห่างโต๊ะ 0.45–0.7 m หันหน้าเข้าโต๊ะ** — ใกล้กว่า 0.35 m กันชนจะหยุดรอจนหมดเวลา ·
-  ไกลกว่า 0.6 m + ระยะจอด ขั้น dock ไม่ยอมวิ่ง (กันวิ่งเลยถ้า lidar เห็นผิดที่)
-- ระยะยาว / มีหลายขา = คลาดสะสม (ขาละ ~1–3 cm, หมุนละ ~1–3°) — ขั้น dock แก้ระยะหน้า-หลังให้ แต่ซ้าย-ขวาไม่แก้
-  วางโต๊ะให้ทางสั้นและตรงที่สุด
-- **หน้าโต๊ะต้องมีของที่ lidar เห็น** ที่ความสูง 23.5 cm (ระดับ lidar) — โต๊ะขาโปร่ง lidar เห็นแค่ขาโต๊ะ ·
-  ใช้ผ้าคลุมโต๊ะถึงพื้น หรือวางกล่อง / แผ่นป้ายหน้าโต๊ะ
-- พิมพ์เส้นทางเองก็ได้ (วัดด้วยตลับเมตร): `arm show route-set A_to_B "turn 90, forward 1.5, turn -90"`
-  (ไม่มีระยะถอยจาก route-record = undock ถอยเท่าที่ dock เข้าไป / 0.25 m)
-- ตั้งระยะจอดเอง: `arm show dock-set B 0.12` · แก้มือได้ที่ `config/routes.yaml` — โชว์อ่านไฟล์ใหม่ทุกรอบ
+- **Drive one motion at a time**: straight (forward / back / strafe) **or** rotate in place — stand still for ~1 s = end of leg
+  The program prints each recorded leg · `u` = delete the last leg and drive it again · `q` = cancel
+  Any leg marked ⚠ (heading changed during a straight run / large sideways drift) = delete it and drive it again
+- **Mainly use forward and rotate** — the base doesn't reverse straight yet (the return route is built entirely from forward legs)
+- **End the route 0.45–0.7 m from the table, facing it** — closer than 0.35 m and the guard stops and waits until it times out ·
+  farther than 0.6 m + the dock distance and the dock step refuses to drive (prevents overshooting if the lidar sees the wrong thing)
+- Long routes / many legs = accumulated error (~1–3 cm per leg, ~1–3° per turn) — the dock step corrects front-back distance but not left-right,
+  so place the tables for the shortest, straightest path possible
+- **The front of the table must have something the lidar can see** at 23.5 cm height (lidar level) — with an open-legged table the lidar sees only the legs ·
+  use a tablecloth down to the floor, or put a box / board in front of the table
+- You can also type a route yourself (measured with a tape measure): `arm show route-set A_to_B "turn 90, forward 1.5, turn -90"`
+  (without route-record's back-away distance = undock backs off as far as dock drove in / 0.25 m)
+- Set a dock distance yourself: `arm show dock-set B 0.12` · or edit `config/routes.yaml` by hand — the show rereads the file every round
 
-## เครือข่ายในงาน
+## Event network
 
-**โชว์ไม่ต้องใช้เน็ตเลย** — เปิด `arm up` แล้วคุมด้วยรีโมทล้วนได้ทั้งวัน เน็ตจำเป็นแค่ตอนตั้งหน้างาน / ดูหน้าจอ / แก้ปัญหา
-Pi Connect ต้องมีอินเทอร์เน็ต — ในงานใช้ทางอื่นตามลำดับ:
+**The show needs no network at all** — start `arm up` and you can run it all day with just the remote; the network is only needed for on-site setup / viewing the screen / troubleshooting
+Pi Connect needs internet — at the event use the other options, in this order:
 
-| ลำดับ | ทาง | เข้า Pi | ต้องเตรียม |
+| Priority | Option | Reach the Pi | Preparation |
 |---|---|---|---|
-| 1 | **เราเตอร์พกพา (2.4 GHz)** ไม่ต้องมีอินเทอร์เน็ต | `ssh eitlaser@EIT-Raspberry-Pi-5.local` (หรือ IP จากหน้าเราเตอร์) | `show-net.sh router "<SSID>"` — Pi ต่อตัวนี้ก่อน WiFi อื่น |
-| 2 | **hotspot ของ Pi เอง** (เปิดเครื่อง 90 วิแล้วหา WiFi ที่รู้จักไม่เจอ = เปิดเอง) | WiFi `Humanoi-Show` → `ssh eitlaser@10.42.0.1` | `show-net.sh hotspot-setup` + `show-net.sh fallback-install` |
-| 3 | **สาย LAN ตรงโน้ตบุ๊ก** | `ssh eitlaser@169.254.77.1` (รอ ~1 นาทีหลังเสียบ) | `show-net.sh direct-setup` |
-| 4 | จอ HDMI + คีย์บอร์ด ที่ Pi | — | พกจอ / สาย micro-HDMI |
+| 1 | **Portable router (2.4 GHz)**, no internet needed | `ssh eitlaser@EIT-Raspberry-Pi-5.local` (or the IP from the router page) | `show-net.sh router "<SSID>"` — the Pi joins this before any other WiFi |
+| 2 | **The Pi's own hotspot** (90 s after boot without finding a known WiFi = starts by itself) | WiFi `Humanoi-Show` → `ssh eitlaser@10.42.0.1` | `show-net.sh hotspot-setup` + `show-net.sh fallback-install` |
+| 3 | **LAN cable straight to a laptop** | `ssh eitlaser@169.254.77.1` (wait ~1 minute after plugging in) | `show-net.sh direct-setup` |
+| 4 | HDMI monitor + keyboard on the Pi | — | Bring a monitor / micro-HDMI cable |
 
-สคริปต์ `scripts/show-net.sh` (รันบน Pi นอก container — ถามรหัส sudo และรหัส WiFi เอง ไม่ขึ้นจอ):
+Script `scripts/show-net.sh` (runs on the Pi outside the container — prompts for the sudo password and WiFi password itself, nothing shown on screen):
 ```
 bash ~/Humanoi/scripts/show-net.sh status
-bash ~/Humanoi/scripts/show-net.sh router "ชื่อWiFiเราเตอร์"
+bash ~/Humanoi/scripts/show-net.sh router "<router SSID>"
 bash ~/Humanoi/scripts/show-net.sh hotspot-setup
 bash ~/Humanoi/scripts/show-net.sh fallback-install
 bash ~/Humanoi/scripts/show-net.sh direct-setup
 ```
-- เราเตอร์พกพาเป็น 2.4 GHz — Pi 5 ต่อได้ปกติ · ในงานคลื่น 2.4 GHz แน่นมาก: วางเราเตอร์ใกล้หุ่น ตั้ง channel 1 / 6 / 11 ตัวที่ว่าง
-- hotspot เปิด = Pi หลุดจาก WiFi อื่น (ใช้ wlan0 ตัวเดียวกัน) · ปิด: `show-net.sh hotspot off`
-- `direct-setup` แล้ว สาย LAN เข้าเราเตอร์จะไม่ได้ IP จากเราเตอร์ — เลิกใช้: `show-net.sh direct-remove`
-- **เปิดโชว์ด้วย `arm up` เสมอ** — เปิดในหน้าต่าง SSH ธรรมดาแล้วเน็ตหลุด = หน้าต่างตาย (และโปรแกรมอาจค้างอยู่เบื้องหลัง
-  คุมต่อไม่ได้) · ใน tmux เน็ตหลุดไม่เป็นไร ต่อใหม่แล้ว `tmux attach -t humanoi`
+- The portable router is 2.4 GHz — the Pi 5 connects fine · at events the 2.4 GHz band is very crowded: put the router near the robot and pick whichever of channel 1 / 6 / 11 is free
+- Hotspot on = the Pi drops off other WiFi (same wlan0) · off: `show-net.sh hotspot off`
+- After `direct-setup`, a LAN cable into a router won't get an IP from the router — to undo: `show-net.sh direct-remove`
+- **Always start the show with `arm up`** — starting it in a plain SSH window and losing the network = the window dies (and the programs may keep running in the background
+  with no way to control them) · in tmux a network drop is fine; reconnect and `tmux attach -t humanoi`
 
-## ถ้ามีปัญหา
+## Troubleshooting
 
-| อาการ | ทำ |
+| Symptom | Action |
 |---|---|
-| เช็กระบบไม่ผ่าน | อ่านรายการ ✗ — ส่วนใหญ่คือหน้าต่างไหนปิดไป (`tmux attach -t humanoi` ดูทีละหน้าต่าง Ctrl+B แล้ว n) |
-| กล้องไม่เห็นกล่อง | ป้ายต้องเห็นทั้งแผ่น ไม่สะท้อนไฟ · ขยับกล่องเข้ากลางภาพ · SWB ลองใหม่ |
-| หยิบพลาด / ปลายนิ้วไม่ตรงหูกล่อง | `arm show verify left` — คลาดเกิน ~5 mm = กล้องขยับ: `arm tray-teach left` |
-| ฐานหยุดรอกลางทาง | lidar เห็นของในทาง (คน / ขอบโต๊ะ) — ทางโล่งแล้วไปต่อเอง · เกิน 15 วิ = รอ SWB |
-| dock: "ไม่เห็นอะไรข้างหน้า" | เส้นทางจบไกล / หันเบี้ยว / หน้าโต๊ะ lidar มองไม่เห็น — ขับรีโมทจัดให้หันเข้าโต๊ะแล้ว SWB ลองใหม่ |
-| จอดที่ B เบี้ยวซ้าย-ขวาทุกรอบ | สอนเส้นทางใหม่ (ขาสั้นลง หมุนให้ตรง) · จูนล้อ `arm wheel-tune` |
-| J1 รูด / แขนชน | SWD → `arm broke slipped left j1` → `arm recal left 1` — สั่งใน tmux (`tmux attach -t humanoi` แล้ว Ctrl+B c = หน้าต่างใหม่) เพราะตัวคุมแขนจะเปิดค้างในหน้าต่างนั้น |
-| Mega โหมดไม่ใช่ ROS | ยก SWA ขึ้นแล้วลง ปล่อยคันโยก |
-| ต้องดับไฟแขน | ประคองแขนก่อน — ตัดไฟแล้ว J1 ร่วง · เปิดใหม่ต้อง calibrate |
+| System check fails | Read the ✗ items — usually some window has closed (`tmux attach -t humanoi`, go through the windows with Ctrl+B then n) |
+| Camera doesn't see the tray | The whole marker must be visible, with no glare · move the tray toward the center of the image · SWB to retry |
+| Pick misses / fingertips don't line up with the tray handle | `arm show verify left` — off by more than ~5 mm = the camera moved: `arm tray-teach left` |
+| Base stops and waits mid-route | The lidar sees something in the path (a person / table edge) — continues by itself once clear · over 15 s = waits for SWB |
+| dock: "nothing seen ahead" | Route ended too far / at an angle / the lidar can't see the table front — drive by remote to face the table, then SWB to retry |
+| Docks at B offset left-right every round | Reteach the route (shorter legs, square turns) · tune the wheels with `arm wheel-tune` |
+| J1 slip / arm collision | SWD → `arm broke slipped left j1` → `arm recal left 1` — run it in tmux (`tmux attach -t humanoi`, then Ctrl+B c = new window) because the arm controller stays running in that window |
+| Mega not in ROS mode | Flip SWA up then down, release the sticks |
+| Need to cut arm power | Support the arm first — J1 drops when power is cut · after power-on, recalibrate |
 
-## บันทึกและสถานะ
+## Logs and status
 
-- ทุกรอบเขียนลง `~/Humanoi/ros2_ws/arm_logs/show-YYYY-MM-DD.jsonl`: รอบที่ เวลา ผล (`done` / `ended` / `quit`)
-  แต่ละขั้นทำกี่ครั้ง โดนหยุดกี่หน ใช้เวลาเท่าไหร่ ข้อผิดพลาด — ไว้ดูหลังงานว่าขั้นไหนพังบ่อย
-- `/show/state` (JSON ทุก 1 วิ): `phase` (idle / running / confirm / paused / error) รอบ ขั้น ข้อความล่าสุด — ต่อจอแสดงผลทีหลังได้
-- `/show/say` (String): ข้อความจากขั้น `say` · `/show/cmd` (String): `go` / `stop` / `quit` สั่งจากโปรแกรมอื่นได้
+- Every round is written to `~/Humanoi/ros2_ws/arm_logs/show-YYYY-MM-DD.jsonl`: round number, time, result (`done` / `ended` / `quit`),
+  how many times each step ran, how many stops, how long it took, errors — for reviewing after the event which steps fail most
+- `/show/state` (JSON every 1 s): `phase` (idle / running / confirm / paused / error), round, step, latest message — a display can be hooked up later
+- `/show/say` (String): messages from `say` steps · `/show/cmd` (String): `go` / `stop` / `quit`, can be sent from other programs
 
-## ขั้นและตัวเลือก (`config/shows.yaml`)
+## Steps and options (`config/shows.yaml`)
 
-ขั้นของ mission (`confirm` `program` `hand` `pick` `place_back` `move` `wait`) + ขั้นของโชว์:
+Mission steps (`confirm` `program` `hand` `pick` `place_back` `move` `wait`) + show steps:
 
-| ขั้น | ตัวอย่าง | ทำอะไร |
+| Step | Example | Action |
 |---|---|---|
-| `say` | `say: "วางกล่องเรียบร้อย"` | ข้อความให้คนดู |
-| `route` | `route: A_to_B` | วิ่งตามเส้นทางใน `routes.yaml` |
-| `dock` | `dock: B` · `dock: {front: 0.12}` | เดินหน้าจนข้างหน้าห่างเท่านี้ (m จากขอบหน้าตัวหุ่น) |
-| `undock` | `undock: B` · `undock: 0.3` | ถอยออกจากโต๊ะกลับปลายเส้นทาง / ถอยตามระยะ |
+| `say` | `say: "Tray placed"` | Message for the audience |
+| `route` | `route: A_to_B` | Drive a route from `routes.yaml` |
+| `dock` | `dock: B` · `dock: {front: 0.12}` | Drive forward until the space ahead is this distance (m from the robot's front edge) |
+| `undock` | `undock: B` · `undock: 0.3` | Back away from the table to the route end / back off by a distance |
 
-ตัวเลือกใส่ได้ทุกขั้น: `retry: 2` (พังแล้วลองใหม่เองกี่ครั้ง) · `optional: true` (พังแล้วข้าม) ·
-`prep: "@left:pick_ready_L"` (เล่นก่อนทุกครั้งที่ทำขั้นนั้น) · `note:` (หมายเหตุ ไม่มีผล)
+Options for any step: `retry: 2` (how many automatic retries on failure) · `optional: true` (skip on failure) ·
+`prep: "@left:pick_ready_L"` (played before every run of that step) · `note:` (comment, no effect)
 
-`stow:` = ท่าที่ฐานวิ่งได้ — แขนขวาตั้ง `skip` ไว้ระหว่างซ่อม (เช็กไม่ได้ ต้องพับ / รองไว้เอง) ·
-ซ่อมเสร็จสอน `arm teach right stow_R` แล้วเปลี่ยนเป็น `right: [stow_R]`
+`stow:` = poses the base may drive in — the right arm is set to `skip` while under repair (can't be checked; fold / support it yourself) ·
+once repaired, teach `arm teach right stow_R` and change it to `right: [stow_R]`
 
-## ทดสอบโดยไม่ใช้ของจริง
+## Testing without real hardware
 
-`arm show test` (หรือ `bash tools/show_sim/run_show_tests.sh` ใน WSL) — แขนจำลอง + ฐานจำลอง (`show_mock`:
-odometry, lidar ยิงลำแสงใส่โต๊ะในโลกจำลอง `tools/show_sim/world.yaml`, ตัวกันชน lidar ตัวจริง, รีโมทจำลอง) ใช้
-`ROS_DOMAIN_ID` แยก ไม่กวนระบบจริงที่เปิดอยู่ · ทดสอบ: ครบรอบกลับถึง A · กล้องหาไม่เจอ → ลองใหม่ ·
-คนเดินตัดหน้า · SWD แล้วทำต่อ (วิ่งแค่ระยะที่เหลือ) · SWD สองครั้ง · สอนเส้นทางด้วยการขับ
+`arm show test` (or `bash tools/show_sim/run_show_tests.sh` in WSL) — simulated arms + simulated base (`show_mock`:
+odometry, lidar raycasting against tables in the simulated world `tools/show_sim/world.yaml`, the real lidar guard, simulated remote), using
+a separate `ROS_DOMAIN_ID` so it doesn't interfere with the real system if it's running · tests: full round back to A · camera can't find the tray → retry ·
+person walking across · SWD then continue (drives only the remaining distance) · SWD twice · teaching a route by driving
 
-เล่นเองกับของจำลอง (3 หน้าต่าง ใน container หรือ WSL):
+Play with the simulation yourself (3 windows, in the container or WSL):
 ```
 ros2 launch ar_dual dual_hardware.launch.py left_hw:=mock right_hw:=mock   (+ arm_program, amazinghand_node dry_run)
 ros2 run humanoi_mission show_mock --ros-args -p world_file:=tools/show_sim/world.yaml
@@ -178,17 +178,17 @@ ros2 run humanoi_mission show run ab --ros-args -p mock:=true
 ros2 topic pub --once /show_mock/cmd std_msgs/msg/String "data: 'obstacle front 0.5'"   (rc B=D · pick fail 2 · reset)
 ```
 
-## ไฟล์
+## Files
 
-| ไฟล์ | อะไร |
+| File | What |
 |---|---|
-| `humanoi_mission/config/shows.yaml` | โชว์ ขั้นในรอบ ท่าพับ |
-| `humanoi_mission/config/routes.yaml` | เส้นทาง ระยะจอด ระยะถอย (เขียนโดย `arm show route-record / dock-save`) |
-| `humanoi_mission/show.py` | ตัวคุมโชว์ |
-| `humanoi_mission/show_setup.py` | สอนเส้นทาง จดระยะจอด เช็กกล้อง |
-| `humanoi_mission/show_routes.py` | อ่าน/เขียนเส้นทาง คิดขากลับ |
-| `humanoi_mission/show_mock.py` | ฐาน + lidar + รีโมทจำลอง |
-| `humanoi_base/base_motion.py` | ฐานวิ่งตามระยะ + เข้าจอด (`approach`) |
-| `humanoi_base/guard.py` | กันชน lidar ส่ง Mega (ลดระยะห้ามชั่วคราวตอนจอด `/base_guard/dock`) |
-| `scripts/show-net.sh` | เครือข่ายในงาน |
-| `tools/show_sim/` | ชุดทดสอบจำลอง |
+| `humanoi_mission/config/shows.yaml` | Shows, round steps, stow poses |
+| `humanoi_mission/config/routes.yaml` | Routes, dock distances, back-away distances (written by `arm show route-record / dock-save`) |
+| `humanoi_mission/show.py` | Show controller |
+| `humanoi_mission/show_setup.py` | Route teaching, dock distance recording, camera check |
+| `humanoi_mission/show_routes.py` | Route read/write, return-route generation |
+| `humanoi_mission/show_mock.py` | Simulated base + lidar + remote |
+| `humanoi_base/base_motion.py` | Distance-based base driving + docking (`approach`) |
+| `humanoi_base/guard.py` | Lidar guard to the Mega (temporarily shrinks the blocking distance while docking, `/base_guard/dock`) |
+| `scripts/show-net.sh` | Event network |
+| `tools/show_sim/` | Simulation test suite |

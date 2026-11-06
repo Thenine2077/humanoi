@@ -1,11 +1,11 @@
-"""กล้อง Astra Pro + TF ฐานแขน -> กล้อง (ผล hand-eye) + tray_detector ในคำสั่งเดียว (รันใน container humanoi_ros)
+"""Astra Pro camera + TF arm base -> camera (hand-eye result) + tray_detector in one command (runs in the humanoi_ros container)
 
   docker exec -it humanoi_ros /entrypoint.sh ros2 launch humanoi_vision tray.launch.py
-  ros2 launch humanoi_vision tray.launch.py marker_size:=0.118     # ป้ายพิมพ์ออกมาไม่ตรง 120 mm
-  ros2 launch humanoi_vision tray.launch.py camera:=false          # กล้องเปิดอยู่แล้วจากที่อื่น (เช่น yolo.launch.py)
+  ros2 launch humanoi_vision tray.launch.py marker_size:=0.118     # printed marker is not exactly 120 mm
+  ros2 launch humanoi_vision tray.launch.py camera:=false          # camera already running from elsewhere (e.g. yolo.launch.py)
 
 Foxglove (ws://EIT-Raspberry-Pi-5.local:8765): Image panel -> /tray/image/compressed
-ป้าย: docs/calibration/aruco_tray_id1_120mm.pdf
+Marker: docs/calibration/aruco_tray_id1_120mm.pdf
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -39,15 +39,15 @@ def generate_launch_description():
     )
     return LaunchDescription([
         DeclareLaunchArgument("camera", default_value="true", choices=["true", "false"],
-                              description="เปิดกล้อง + Foxglove ด้วย (humanoi_description camera.launch.py)"),
-        DeclareLaunchArgument("marker_id", default_value="1", description="id ป้าย ArUco 4x4_50 บนพื้นกล่อง"),
+                              description="Also start the camera + Foxglove (humanoi_description camera.launch.py)"),
+        DeclareLaunchArgument("marker_id", default_value="1", description="ArUco 4x4_50 marker id on the tray floor"),
         DeclareLaunchArgument("marker_size", default_value="0.120",
-                              description="ด้านสี่เหลี่ยมดำที่วัดจริงหลังพิมพ์ (เมตร)"),
+                              description="Measured side of the black square after printing (meters)"),
         DeclareLaunchArgument("target_frame", default_value="left_base_link",
-                              description="เฟรมที่ส่งตำแหน่งกล่องออกไป (/tray/pose_arm)"),
+                              description="Frame the tray pose is published in (/tray/pose_arm)"),
         DeclareLaunchArgument("camera_tf", default_value=PathJoinSubstitution(
                                   [FindPackageShare("humanoi_description"), "config", "camera_to_left_arm.yaml"]),
-                              description="ไฟล์ผล hand_eye_calibrate ('' = ไม่ส่ง TF ฐานแขน -> กล้อง)"),
+                              description="hand_eye_calibrate result file ('' = don't publish the TF arm base -> camera)"),
         camera,
         OpaqueFunction(function=camera_tf),
         detector,

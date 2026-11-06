@@ -1,459 +1,459 @@
-# คู่มือคำสั่งแขน AR4 สองแขน บน Raspberry Pi
+# AR4 dual-arm command guide on the Raspberry Pi
 
-หุ่นมีแขน AR4 สองตัวบนเสา เรียกตามด้านเมื่อ**มองจากตัวหุ่น**:
+The robot has two AR4 arms on a mast, named by side **as seen from the robot**:
 
-- **left** = แขน 1 (แขนซ้าย) — พิมพ์ `left`, `l`, `1` หรือ `ซ้าย` ก็ได้
-- **right** = แขน 2 (แขนขวา) — พิมพ์ `right`, `r`, `2` หรือ `ขวา` ก็ได้
+- **left** = arm 1 (left arm) — type `left`, `l`, `1` or `ซ้าย`
+- **right** = arm 2 (right arm) — type `right`, `r`, `2` or `ขวา`
 
-ทุกคำสั่งพิมพ์ใน **Terminal ของ Pi** (นอก container) — เปิดได้ 2 ทาง:
+All commands are typed in a **terminal on the Pi** (outside the container) — two ways to open one:
 
-- **Raspberry Pi Connect** → Terminal บนเดสก์ท็อป Pi (ต้องใช้ทางนี้ถ้าจะเปิด MoveIt)
-- **จาก PC:** `ssh eitlaser@EIT-Raspberry-Pi-5.local`
+- **Raspberry Pi Connect** → Terminal on the Pi desktop (required if you'll open MoveIt)
+- **From the PC:** `ssh eitlaser@EIT-Raspberry-Pi-5.local`
 
-พิมพ์ `arm help` เพื่อดูรายการคำสั่งทั้งหมดได้ตลอด · **ใช้บน PC (WSL) ได้ด้วยคำสั่งชุดเดียวกัน** — ดูหัวข้อ 6
+Type `arm help` any time to see the full command list · **the same commands work on a PC (WSL)** — see section 6
 
-> **ห้ามถอดหรือเสียบสาย USB ของแขนขณะไฟแขนเปิด** — ปิดไฟแขนก่อนทุกครั้ง
-> (Pi 5 ตัวแรกเสียหลังถอดสาย Teensy ตอนไฟแขนเปิดอยู่ เมื่อ 19 ต.ค. 2026)
+> **Never unplug or plug in an arm's USB cable while arm power is on** — always switch off arm power first
+> (the first Pi 5 died after a Teensy cable was unplugged with arm power on, 19 Oct 2026)
 >
-> **หยุดฉุกเฉิน:** ปิดสวิตช์ไฟแขน (เร็วที่สุด) — `arm stop` และปุ่ม Stop ใน RViz เป็นการหยุดทางซอฟต์แวร์ ใช้แทนไม่ได้
+> **Emergency stop:** switch off arm power (fastest) — `arm stop` and the Stop button in RViz are software stops and are no substitute
 
 ---
 
-## 0. ตั้งค่าครั้งแรก (Pi ใหม่ / เปลี่ยนบอร์ด / แฟลชเฟิร์มแวร์ใหม่)
+## 0. First-time setup (new Pi / board replaced / firmware reflashed)
 
-ทำครั้งเดียว — ชื่อแขนและทิศมอเตอร์เก็บอยู่ในบอร์ด Teensy ของแต่ละแขน (เฟิร์มแวร์ AR4_ROS2_seq v2)
-ย้ายสาย USB ไปช่องไหนของ Pi ก็หาเจอเอง
+One-time only — the arm name and motor directions are stored on each arm's Teensy board (firmware AR4_ROS2_seq v2),
+so the arms are found whichever Pi USB port the cables are moved to.
 
-1. **เช็กไฟย้อนก่อนต่อแขนเข้า Pi ใหม่:** เปิดไฟแขน ยังไม่เสียบ USB เข้า Pi แล้ววัดแรงดันที่หัว USB-A ปลายสาย
-   ระหว่างขา 5V (ขาริม) กับ GND (ขาริมอีกข้าง) ทุกเส้น (Teensy + Nano ทั้งสองแขน) — **ต้องได้ 0V**
-   ถ้าได้ ~5V ห้ามเสียบ แขนจ่ายไฟย้อนเข้า Pi ต้องแก้ก่อน (หรือใส่ USB isolator คั่น)
-2. ปิดไฟแขน → เสียบ USB ทุกเส้นเข้า Pi → เปิดไฟแขน
-3. `arm ports` — ดูบอร์ด Teensy ทุกตัว: พอร์ต, เฟิร์มแวร์ (`seq2`), ชื่อแขน, ข้อที่ตั้งกลับทิศ
-4. `arm identify` — ตั้งชื่อบอร์ด:
-   - ข้อ 6 (ข้อมือ) ของแต่ละบอร์ดจะหมุนไป-กลับ 10° ทีละบอร์ด
-   - ดูว่าแขนไหนขยับ แล้วตอบ `l` (ซ้าย) / `r` (ขวา) / `a` (ขยับอีกที) / `s` (ข้าม)
-   - จบแล้วขึ้น `left=... right=...` = ใช้ได้ · เช็กซ้ำทีหลังได้ด้วย `arm identify left` (หมุนเฉพาะแขนนั้น)
-   - ไม่เห็นอะไรขยับ = ไฟแขนปิดอยู่
-5. **calibrate** (หัวข้อ 4) — `arm calibrate left` ทีละขั้นตามลำดับที่ตั้งไว้ (`LEFT_CAL_ORDER` / `RIGHT_CAL_ORDER`
-   ใน `~/Humanoi/scripts/arm.sh`) ติดมือไว้ได้ หยุดรอ Enter ก่อนทุกขั้น
-6. ข้อไหน calibrate แล้วขึ้น `✗ ... FAIL` = มอเตอร์ข้อนั้นหมุนกลับด้าน → `arm dir <แขน> <6 หลัก>`
-   เช่น `arm dir right 000010` (J5 กลับทิศ) แล้ว calibrate ข้อนั้นใหม่
-7. หลัง calibrate ครั้งแรก แขนอยู่ท่าพัก → `arm start` แล้วบันทึกท่าพักของแขนที่ยังไม่มี: `arm teach right rest`
+1. **Check for back-feed before connecting the arms to a new Pi:** with arm power on and USB not plugged into the Pi, measure the voltage at the USB-A plug on the cable end
+   between the 5V pin (outer pin) and GND (the other outer pin) on every cable (Teensy + Nano, both arms) — **must read 0V**.
+   If you get ~5V, don't plug it in: the arm is back-feeding power into the Pi and must be fixed first (or put a USB isolator in between)
+2. Switch off arm power → plug every USB cable into the Pi → switch on arm power
+3. `arm ports` — lists every Teensy board: port, firmware (`seq2`), arm name, reversed joints
+4. `arm identify` — name the boards:
+   - J6 (wrist) of each board rotates back and forth 10°, one board at a time
+   - Watch which arm moves, then answer `l` (left) / `r` (right) / `a` (move again) / `s` (skip)
+   - It finishes with `left=... right=...` = ready · recheck later with `arm identify left` (rotates only that arm)
+   - Nothing moves = arm power is off
+5. **calibrate** (section 4) — `arm calibrate left` runs step by step in the configured order (`LEFT_CAL_ORDER` / `RIGHT_CAL_ORDER`
+   in `~/Humanoi/scripts/arm.sh`), safe with the hand attached, and waits for Enter before every step
+6. A joint that shows `✗ ... FAIL` after calibration = that joint's motor turns the wrong way → `arm dir <arm> <6 digits>`
+   e.g. `arm dir right 000010` (J5 reversed), then recalibrate that joint
+7. After the first calibration the arm is in the rest pose → `arm start`, then save the rest pose for any arm that doesn't have one yet: `arm teach right rest`
 
 ---
 
-## 1. เริ่มใช้งาน
+## 1. Getting started
 
-คำสั่งที่ "เปิดค้าง" ต้องใช้ **หน้าต่างละคำสั่ง** และห้ามปิดหน้าต่างระหว่างใช้งาน
+Commands that "stay running" need **one window each**, and those windows must stay open while in use
 
-| ขั้น | หน้าต่าง | คำสั่ง | หมายเหตุ |
+| Step | Window | Command | Notes |
 |---|---|---|---|
-| 0 | ไหนก็ได้ | `arm status` | ดูว่าอะไรเปิดอยู่ + บอร์ดแขน — ระบบแขนต้องเป็น ✗ ก่อนเริ่ม |
-| 1 | หน้าต่าง 1 | `arm calibrate left` แล้ว `arm calibrate right` | **เฉพาะเมื่อจำเป็น** (หัวข้อ 4) — ทีละแขน จบเองเมื่อเสร็จ |
-| 2 | หน้าต่าง 1 | `arm start` | เปิดระบบสองแขน — **เปิดค้างไว้** (`arm start left` = แขนซ้ายจริง แขนขวาจำลอง) |
-| 3 | หน้าต่าง 2 | `arm player` | เปิดตัวเล่นโปรแกรม — **เปิดค้างไว้** (ความเร็วเริ่มต้น 0.19) |
-| 4 | หน้าต่าง 3 (บนเดสก์ท็อป Pi) | `arm moveit` | MoveIt + RViz สองแขน — เฉพาะตอนจัดท่า (หัวข้อ 2) |
+| 0 | Any | `arm status` | Shows what's running + the arm boards — the arm system must be ✗ before starting |
+| 1 | Window 1 | `arm calibrate left` then `arm calibrate right` | **Only when needed** (section 4) — one arm at a time, exits by itself when done |
+| 2 | Window 1 | `arm start` | Starts the dual-arm system — **leave it running** (`arm start left` = real left arm, simulated right arm) |
+| 3 | Window 2 | `arm player` | Starts the program player — **leave it running** (default speed 0.19) |
+| 4 | Window 3 (on the Pi desktop) | `arm moveit` | MoveIt + RViz for both arms — only when setting poses (section 2) |
 
-### ลำดับเต็ม แบบต้อง calibrate
-
-```text
-หน้าต่าง 1:  arm calibrate left    → อ่านคำเตือน → Enter → รอจนขึ้น "calibrate ครบตามที่สั่งแล้ว"
-หน้าต่าง 1:  arm calibrate right   → เหมือนกัน
-หน้าต่าง 1:  arm start             → เปิดค้างไว้
-หน้าต่าง 2:  arm player            → เปิดค้างไว้
-หน้าต่าง 3:  arm run <โปรแกรม>     → ทดสอบ (หรือ arm moveit บนเดสก์ท็อป Pi ถ้าจะจัดท่า)
-```
-
-### ลำดับเต็ม แบบไม่ต้อง calibrate
+### Full sequence, with calibration
 
 ```text
-หน้าต่าง 1:  arm start
-หน้าต่าง 2:  arm player
-หน้าต่าง 3:  arm run <โปรแกรม>
+Window 1:  arm calibrate left    → read the warning → Enter → wait for "all requested joints calibrated"
+Window 1:  arm calibrate right   → same
+Window 1:  arm start             → leave running
+Window 2:  arm player            → leave running
+Window 3:  arm run <program>     → test (or arm moveit on the Pi desktop to set poses)
 ```
 
-`arm start` หาพอร์ตของแต่ละแขนเองจากชื่อในบอร์ด แล้วแสดงว่าใช้พอร์ตไหน (`ซ้าย=real @ ... · ขวา=real @ ...`)
+### Full sequence, without calibration
+
+```text
+Window 1:  arm start
+Window 2:  arm player
+Window 3:  arm run <program>
+```
+
+`arm start` finds each arm's port from the name stored on the board and shows which port it uses (`left=real @ ... · right=real @ ...`)
 
 ---
 
-## 2. สอนท่า / สร้างโปรแกรม / เล่น (หน้าต่างไหนก็ได้)
+## 2. Teach poses / build programs / play (any window)
 
-| ทำอะไร | คำสั่ง (ตัวอย่าง) |
+| Task | Command (example) |
 |---|---|
-| บันทึกท่าปัจจุบันของแขนหนึ่ง | `arm teach left pick_above` |
-| สร้างโปรแกรมสองแขน | `arm program pick2 rest/rest act1/act1 act2/- wait=1.0 rest/rest` |
-| ดูโปรแกรมเป็นตาราง | `arm show pick2` |
-| ดูท่าทุกแขนและโปรแกรมทั้งหมด | `arm list` |
-| เล่นโปรแกรม (รอจนจบแล้วบอกผล ✓/✗) | `arm run pick2` |
-| หยุดโปรแกรมกลางคัน (ทุกแขน) | `arm stop` |
-| พาแขนเดียวไปท่าเดียว | `arm goto right pick_above` |
-| ลบท่า (ต้องไม่มีโปรแกรมไหนใช้อยู่) | `arm delete left pick_above` |
-| ลบโปรแกรม (ท่าในโปรแกรมยังอยู่) | `arm delete-program pick2` |
+| Save one arm's current pose | `arm teach left pick_above` |
+| Create a dual-arm program | `arm program pick2 rest/rest act1/act1 act2/- wait=1.0 rest/rest` |
+| Show a program as a table | `arm show pick2` |
+| List every arm's poses and all programs | `arm list` |
+| Play a program (waits until done, then reports ✓/✗) | `arm run pick2` |
+| Stop a program mid-run (all arms) | `arm stop` |
+| Move one arm to one pose | `arm goto right pick_above` |
+| Delete a pose (must not be used by any program) | `arm delete left pick_above` |
+| Delete a program (its poses are kept) | `arm delete-program pick2` |
 
-ท่าเก็บ**แยกตามแขน** — ชื่อท่าซ้ำกันข้ามแขนได้ (เช่น `rest` ของแขนซ้ายกับ `rest` ของแขนขวาเป็นคนละท่า)
-ตั้งชื่อท่าและโปรแกรมเป็นภาษาอังกฤษหรือตัวเลข
+Poses are stored **per arm** — the same pose name can exist on both arms (e.g. the left arm's `rest` and the right arm's `rest` are different poses)
+Name poses and programs with English letters or digits
 
-### เขียนโปรแกรมสองแขน
+### Writing dual-arm programs
 
-แต่ละขั้นเขียน **`<ท่าแขนซ้าย>/<ท่าแขนขวา>`**:
+Each step is written as **`<left arm pose>/<right arm pose>`**:
 
-| เขียน | ความหมาย |
+| Write | Meaning |
 |---|---|
-| `act1/act2` | แขนซ้ายไป `act1` แขนขวาไป `act2` — **เริ่มพร้อมกันและถึงพร้อมกัน** |
-| `act1/-` | แขนซ้ายไป `act1` แขนขวา**อยู่นิ่ง** (`-` หรือ `still`) |
-| `-/act3` | แขนซ้ายอยู่นิ่ง แขนขวาไป `act3` |
-| `wait=1.0` | หยุดรอ 1 วินาที (ทั้งสองแขน) |
+| `act1/act2` | Left arm to `act1`, right arm to `act2` — **start together and arrive together** |
+| `act1/-` | Left arm to `act1`, right arm **stays still** (`-` or `still`) |
+| `-/act3` | Left arm stays still, right arm to `act3` |
+| `wait=1.0` | Wait 1 second (both arms) |
 
-- ขั้นถัดไปเริ่มเมื่อ**ทุกแขนถึงแล้ว**
-- `-` (อยู่นิ่ง) ไม่ได้จำตำแหน่งไว้ — แขนค้างอยู่ตรงที่ขั้นก่อนหน้าพาไป ไม่ใช่วิ่งกลับไปที่ไหน
-- ขั้นแรกของโปรแกรมควรเป็นท่าที่รู้ตำแหน่งแน่นอนของทั้งสองแขน (เช่น `rest/rest`)
-- โปรแกรมแบบเก่า (มีแต่ชื่อท่า ไม่มี `/` เช่น `demo`) = แขนซ้ายอย่างเดียว ยังเล่นได้
+- The next step starts once **all arms have arrived**
+- `-` (stay still) doesn't remember a position — the arm stays wherever the previous step left it; it doesn't go back anywhere
+- The first step of a program should be a pose where both arms' positions are known for sure (e.g. `rest/rest`)
+- Old-style programs (pose names only, no `/`, e.g. `demo`) = left arm only, still playable
 
-ตัวอย่าง `arm show pick2`:
+Example `arm show pick2`:
 
 ```text
-โปรแกรม 'pick2' (5 ขั้น)
-  ขั้น  แขนซ้าย (1)  แขนขวา (2)
-     1  rest         rest
-     2  act1         act1
-     3  act2         still
+program 'pick2' (5 steps)
+  step  left arm (1)  right arm (2)
+     1  rest          rest
+     2  act1          act1
+     3  act2          still
      4  wait 1 s
-     5  rest         rest
+     5  rest          rest
 ```
 
-**ไม่มีการเช็กการชนตอน `arm run` / `arm goto`** (รวมสองแขนชนกันเอง) — แขนเดินตรงจากท่าหนึ่งไปอีกท่า
-ไม่ได้เดินตามเส้นทางที่ MoveIt วางไว้ตอนจัดท่า ทดสอบโปรแกรมใหม่ด้วยความเร็วต่ำก่อน ถ้าเฉียดให้เพิ่มท่าคั่นกลาง
+**There is no collision checking during `arm run` / `arm goto`** (including the two arms hitting each other) — arms move directly from one pose to the next,
+not along the path MoveIt planned while you set the pose. Test new programs at low speed first; if anything comes close, add an intermediate pose
 
-### แก้ท่า / แก้โปรแกรม
+### Editing poses / programs
 
-| อยากทำ | ทำยังไง |
+| Want to | How |
 |---|---|
-| **แก้ท่าเดิม** | `arm goto <แขน> <ท่า>` → ปรับใน MoveIt (แท็บ Joints → Plan & Execute) → `arm teach <แขน> <ชื่อเดิม>` (ทับของเดิม แสดงค่าเก่า/ใหม่ให้ดู) |
-| **แก้ลำดับในโปรแกรม** | สั่ง `arm program <ชื่อเดิม> <ขั้นใหม่ทั้งหมด...>` ทับได้เลย |
-| **ลบท่าที่โปรแกรมยังใช้อยู่** | ระบบจะไม่ยอมและบอกว่าโปรแกรมไหนใช้ — แก้/ลบโปรแกรมนั้นก่อน แล้วค่อย `arm delete` |
-| **เปลี่ยนชื่อท่า** | `arm goto <แขน> <ชื่อเก่า>` → `arm teach <แขน> <ชื่อใหม่>` → แก้โปรแกรมให้ใช้ชื่อใหม่ → `arm delete <แขน> <ชื่อเก่า>` |
+| **Edit an existing pose** | `arm goto <arm> <pose>` → adjust in MoveIt (Joints tab → Plan & Execute) → `arm teach <arm> <same name>` (overwrites it and shows the old/new values) |
+| **Change a program's steps** | Just run `arm program <same name> <all new steps...>` to overwrite it |
+| **Delete a pose a program still uses** | The system refuses and tells you which program uses it — edit/delete that program first, then `arm delete` |
+| **Rename a pose** | `arm goto <arm> <old name>` → `arm teach <arm> <new name>` → update programs to use the new name → `arm delete <arm> <old name>` |
 
-แก้ไฟล์ท่าแล้วไม่ต้องรีสตาร์ทอะไร — ตัวเล่นโปรแกรมอ่านไฟล์ใหม่ทุกครั้งที่สั่ง
+No restart needed after editing the pose file — the program player rereads it on every command
 
-### จัดท่าด้วย MoveIt (RViz บนจอ Pi)
+### Setting poses with MoveIt (RViz on the Pi screen)
 
-**เปิด MoveIt**
+**Opening MoveIt**
 
-1. เปิดระบบแขนไว้ก่อน (`arm start` ในหน้าต่าง 1) — MoveIt สั่งแขนผ่านระบบนี้
-2. เปิด **Raspberry Pi Connect → Screen sharing** ให้เห็นเดสก์ท็อป Pi
-3. บนเดสก์ท็อป Pi กดไอคอน **Terminal** (รูปจอดำ `>_` แถบบนซ้าย) เปิดหน้าต่างใหม่
-4. พิมพ์ `arm moveit` แล้ว Enter — รอ 20–30 วินาที หน้าต่าง **RViz** ขึ้นพร้อมโมเดลสองแขน เสา หัว และกล้อง
-5. ปล่อยหน้าต่าง Terminal นี้เปิดไว้ (ปิด MoveIt = กด `Ctrl+C` ในหน้าต่างนี้)
+1. Start the arm system first (`arm start` in window 1) — MoveIt commands the arms through it
+2. Open **Raspberry Pi Connect → Screen sharing** to see the Pi desktop
+3. On the Pi desktop, click the **Terminal** icon (black screen `>_` in the top-left bar) to open a new window
+4. Type `arm moveit` and press Enter — after 20–30 seconds the **RViz** window appears with the model of both arms, the mast, head, and camera
+5. Leave this Terminal window open (to close MoveIt, press `Ctrl+C` in this window)
 
-ถ้าขึ้น `✗ เปิดระบบแขนก่อน` = ยังไม่ได้ `arm start` · ถ้า RViz ไม่ขึ้น = เดสก์ท็อป Pi ยังไม่ได้ล็อกอิน
-(ต้องเห็นหน้าจอใน Pi Connect ก่อน)
+If it shows `✗ start the arm system first` = you haven't run `arm start` · If RViz doesn't appear = the Pi desktop isn't logged in
+(you must see the screen in Pi Connect first)
 
-**จัดท่าและบันทึก**
+**Setting and saving poses**
 
-1. แผง MotionPlanning → ช่อง **Planning Group** เลือก `left_arm`, `right_arm` หรือ `both_arms`
-2. แท็บ **Joints** เลื่อนมุมทีละแกน (หรือลากลูกบอลที่ปลายแขน) — แขนสีส้มโปร่งขยับให้ดูก่อน แขนจริงยังไม่ขยับ
-3. แท็บ **Planning** → Velocity Scaling ตั้งไว้ **1.0** แล้ว (เพดานจริงอยู่ใน `ar_dual/config/joint_limits.yaml` — J1 ไม่เกินความเร็วตอน calibrate) → กด **Plan & Execute** → **แขนจริงขยับ**
-   - ตอน Plan, MoveIt เช็กการชนให้: แขนกับแขน และแขนกับเสา/หัว/กล้อง — ถ้าชนจะ Plan ไม่ผ่าน
-4. แขนถึงท่าแล้ว เปิดอีกหน้าต่าง: `arm teach <แขน> <ชื่อท่า>`
-5. ทำซ้ำทุกท่า แล้ว `arm program ...` → ทดสอบ `arm run <ชื่อโปรแกรม>` (ต้องเปิด `arm player` ไว้)
+1. MotionPlanning panel → **Planning Group** field: choose `left_arm`, `right_arm` or `both_arms`
+2. **Joints** tab: move one axis at a time (or drag the ball at the arm tip) — the translucent orange arm previews the move; the real arm doesn't move yet
+3. **Planning** tab → Velocity Scaling is already set to **1.0** (the real cap is in `ar_dual/config/joint_limits.yaml` — J1 never exceeds its calibration speed) → click **Plan & Execute** → **the real arm moves**
+   - During Plan, MoveIt checks for collisions: arm vs arm, and arm vs mast/head/camera — if they collide, planning fails
+4. Once the arm reaches the pose, in another window: `arm teach <arm> <pose name>`
+5. Repeat for every pose, then `arm program ...` → test with `arm run <program name>` (`arm player` must be running)
 
-ปุ่ม **Stop** ในแผง Planning หยุดแขนกลางทางได้ · ฉุกเฉินปิดสวิตช์ไฟแขน
+The **Stop** button in the Planning panel stops the arm mid-move · in an emergency, switch off arm power
 
-**ลำดับเต็มตอนจัดท่า**
+**Full sequence while setting poses**
 
 ```text
-หน้าต่าง 1:                    arm start       → เปิดค้าง
-หน้าต่าง 2:                    arm player      → เปิดค้าง
-หน้าต่าง 3 (เดสก์ท็อป Pi):     arm moveit      → เปิดค้าง (RViz ขึ้นบนจอ Pi)
-หน้าต่าง 4:                    arm teach ...   / arm program ... / arm run ...
+Window 1:                    arm start       → leave running
+Window 2:                    arm player      → leave running
+Window 3 (Pi desktop):       arm moveit      → leave running (RViz opens on the Pi screen)
+Window 4:                    arm teach ...   / arm program ... / arm run ...
 ```
 
-### สั่งจากรีโมท FlySky
+### Commanding from the FlySky remote
 
-| สวิตช์ | ทำอะไร |
+| Switch | Action |
 |---|---|
-| **CH6** (ตอนนี้คือ **SWC** 3 ระดับ) บนสุด → ล่างสุด | เล่นโปรแกรม `1` (ครั้งเดียวต่อการโยกหนึ่งครั้ง) — ตำแหน่งกลางไม่นับ |
-| **CH8** (**SWD**) ขึ้น → ลง | หยุดแขนทันที (ทุกแขน) — และระหว่างที่ SWD ลงค้างอยู่ สั่งเล่นไม่ได้ |
+| **CH6** (currently **SWC**, 3-position) top → bottom | Plays program `1` (once per flip) — the middle position doesn't count |
+| **CH8** (**SWD**) up → down | Stops the arms immediately (all arms) — and while SWD stays down, nothing can be played |
 
-**ต้องมี:** Mega เสียบ USB เข้า Pi · รีโมทเปิดอยู่ · `arm start` และ `arm player` เปิดอยู่ แล้วเปิดอีกหน้าต่าง:
+**Requires:** Mega plugged into the Pi via USB · remote switched on · `arm start` and `arm player` running, then open another window:
 
 ```text
-หน้าต่าง 4:  arm remote        → เปิดค้างไว้ (เปลี่ยนโปรแกรมได้: arm remote pick2)
+Window 4:  arm remote        → leave running (change program: arm remote pick2)
 ```
 
-หน้าต่างนี้แสดงทุกครั้งที่โยกสวิตช์ (`สวิตช์ SWB=U SWD=U`) และผลจากแขน (`แขนรายงาน: 1:ok`)
-ถ้ายังไม่ได้เปิด `arm player` ก็เปิดทดสอบสวิตช์ได้ — เห็นผลบนจอแต่แขนไม่ขยับ
+This window shows every switch flip (`switches SWB=U SWD=U`) and the result from the arm (`arm reports: 1:ok`)
+You can run it before `arm player` to test the switches — you'll see the results on screen but the arm won't move
 
-**กันสั่งมั่ว:**
+**Guarding against accidental commands:**
 
-- สั่งเฉพาะจังหวะโยก ขึ้น → ลง · สวิตช์ลงค้างไม่สั่งซ้ำ จะเล่นอีกรอบต้องยกขึ้นแล้วโยกลงใหม่
-- เปิดระบบตอนสวิตช์ลงอยู่ = ไม่สั่ง (ต้องเห็นสวิตช์ขึ้นก่อน)
-- รีโมทดับ/หลุดสัญญาณ = ไม่สั่ง และหลังสัญญาณกลับมาต้องยกสวิตช์ขึ้นก่อน
-- แขนกำลังเล่นโปรแกรมอยู่แล้วโยกอีก = ถูกปฏิเสธ (`rejected:busy`) ไม่ซ้อน
+- Commands fire only on the up → down flip · a switch left down doesn't repeat; to play again, flip it up and back down
+- Starting the system with the switch already down = no command (the switch must be seen up first)
+- Remote off/signal lost = no command, and after the signal returns the switch must be flipped up first
+- Flipping again while the arm is already playing a program = rejected (`rejected:busy`), no stacking
 
-`arm remote` เปิด `relay_bridge` (คุยกับ Mega) ให้ด้วย ถ้ายังไม่ได้เปิด — ปิดด้วย `Ctrl+C` ปิดทั้งคู่
-รีโมทยังขับฐานได้ตามปกติ (SWA = ARM ล้อ ไม่เกี่ยวกับแขน)
+`arm remote` also starts `relay_bridge` (talks to the Mega) if it isn't running — `Ctrl+C` closes both
+The remote still drives the base as usual (SWA = arms the wheels, unrelated to the robot arms)
 
 ---
 
-## 3. ปิด
+## 3. Shutting down
 
-1. ให้แขนกลับท่าพักก่อน: `arm goto left rest` และ `arm goto right rest` (หรือสร้างโปรแกรม `arm program park rest/rest` แล้ว `arm run park`)
-2. `arm off` (ปิดทุกอย่างของแขน — หรือกด `Ctrl+C` ทีละหน้าต่าง)
-3. ปิดไฟแขน
+1. Return the arms to the rest pose first: `arm goto left rest` and `arm goto right rest` (or create a program `arm program park rest/rest` and `arm run park`)
+2. `arm off` (shuts down everything arm-related — or press `Ctrl+C` in each window)
+3. Switch off arm power
 
 ---
 
 ## 4. Calibrate
 
-### ต้อง calibrate เมื่อไหร่
+### When to calibrate
 
-- ปิดไฟแขน (รวมทุกครั้งที่ต้องถอด/เสียบ USB — เพราะต้องปิดไฟแขนก่อน)
-- แฟลชเฟิร์มแวร์ Teensy ใหม่ หรือเปลี่ยนทิศมอเตอร์ด้วย `arm dir`
-- แขนชนอะไร หรือสายพานรูด (ตำแหน่งที่ระบบจำไว้จะไม่ตรงกับแขนจริงแล้ว)
+- After arm power has been off (including every time you unplug/replug USB — since arm power must be off first)
+- After flashing new Teensy firmware or changing motor direction with `arm dir`
+- After the arm hits something or a belt slips (the position the system remembers no longer matches the real arm)
 
-ถ้าไม่ได้เกิดเรื่องพวกนี้ ข้ามขั้น calibrate ไปที่ `arm start` ได้เลย · `arm calibrate` ใช้ตอนระบบแขนปิดอยู่
-(ถ้าระบบเปิดอยู่ ให้ใช้ `arm recal` ตามหัวข้อถัดไป)
+If none of these happened, skip calibration and go straight to `arm start` · `arm calibrate` is used while the arm system is off
+(if the system is running, use `arm recal` as in the next section)
 
-### แขนเดียวรูด — calibrate โดยอีกแขนทำงานต่อ (`arm recal`)
+### One arm slipped — calibrate it while the other keeps working (`arm recal`)
 
-ระบบแขนแยกตัวคุมแขนละโปรเซส (`left_controller_manager` / `right_controller_manager`) จึงปิด/เปิดทีละแขนได้
-ไม่ต้อง `arm off` ทั้งระบบ — เปิดหน้าต่างใหม่ (ปล่อยหน้าต่าง `arm start` ไว้) แล้วสั่ง:
-
-```text
-arm recal right                 ปิดตัวคุมแขนขวา → calibrate ทุกข้อทีละขั้น (RIGHT_CAL_ORDER) → เปิดตัวคุมแขนขวาใหม่
-arm recal right 1               calibrate แค่ข้อ 1 (ข้อที่รูด) แล้วเปิดใหม่
-arm reconnect right             ปิดแล้วเปิดตัวคุมแขนขวาใหม่ (ไม่ calibrate) — ตัวคุมหลุด/ปิดไปแขนเดียว
-```
-
-- แขนซ้ายทำงานต่อระหว่างนั้น · แขนขวาค้างท่าเดิม (Teensy ถือไว้) — ใน RViz แขนขวาจะนิ่งจนกว่าจะเปิดกลับมา
-- หลัง calibrate เสร็จ ตัวคุมแขนขวาเปิดค้างในหน้าต่างนั้น — `Ctrl+C` ในหน้าต่างนั้น = ปิดเฉพาะแขนขวา
-- พอร์ตใช้ค่าที่ `arm start` หาไว้ แล้วเช็กชื่อในบอร์ดก่อนขยับ (บอร์ดชื่อไม่ตรง = ไม่ calibrate)
-- โปรแกรมที่สั่งแขนขวาระหว่างนั้นจะล้ม (แขนซ้ายใช้ได้ปกติ) · J1 ที่ calibrate จะกวาดไปถึง −170° — อีกแขนต้องไม่อยู่ในทาง
-- `arm off` ปิดทุกหน้าต่างของแขนรวมทั้งตัวที่เปิดจาก `arm recal`
-
-### จดเหตุการณ์ไว้วิเคราะห์ (`arm broke`) — ทำก่อน recal
-
-ระบบจดทุกการขยับเองตั้งแต่ `arm start` (ท่าก่อน → ท่าที่ไป, ภาระ J1 ระหว่างทาง, ความเร็ว, ใครสั่ง, ผลของตัวคุม)
-พอเกิดเรื่องให้พิมพ์ทันที — ระบบโชว์การขยับล่าสุดให้เลือกว่าเกิดตอนไหน (Enter = ครั้งล่าสุด)
+The arm system runs a separate controller process per arm (`left_controller_manager` / `right_controller_manager`), so each arm can be stopped/started on its own
+without `arm off` for the whole system — open a new window (leave the `arm start` window running) and run:
 
 ```text
-arm broke slipped right          สายพานแขนขวารูด (อาการ: slipped hit stuck dropped noise other)
-arm broke slipped right j1 ดังแก๊กตอนลง   ระบุข้อ + บันทึกเพิ่มได้
-arm broke list                   ดูที่จดไว้
-arm broke report                 สรุปว่าท่า/ทางไหนเกิดเรื่อง ภาระ J1 เท่าไหร่ ควรแก้ท่าไหน
-arm j1-load [left|right]         ภาระน้ำหนักที่ J1 ของทุกท่า (100% = ตอน calibrate ที่ไม่เคยรูด)
+arm recal right                 stop the right arm controller → calibrate every joint step by step (RIGHT_CAL_ORDER) → restart the right arm controller
+arm recal right 1               calibrate only J1 (the joint that slipped), then restart
+arm reconnect right             stop and restart the right arm controller (no calibration) — when only one arm's controller dropped/closed
 ```
 
-- ไฟล์อยู่ที่ Pi `~/Humanoi/ros2_ws/arm_logs/` (`moves-วันที่.jsonl` + `incidents.jsonl`) — ส่งให้วิเคราะห์ต่อได้
-- ตำแหน่งที่จดคือตัวเลขที่บอร์ดนับ (มอเตอร์ไม่มี encoder) ตอนรูดตัวเลขยังเป็นท่าที่สั่ง — จึงต้อง recal ทุกครั้งหลังรูด
-- `arm teach` บอกภาระ J1 ทุกครั้งที่บันทึกท่า เกิน 100% = แขนยื่นห่างแกน J1 มากกว่าตอน calibrate
+- The left arm keeps working meanwhile · the right arm holds its pose (the Teensy holds it) — in RViz the right arm stays frozen until it comes back
+- After calibration the right arm controller keeps running in that window — `Ctrl+C` in that window = stops only the right arm
+- It uses the port `arm start` found, and checks the name on the board before moving (wrong board name = no calibration)
+- Programs that command the right arm meanwhile will fail (the left arm works normally) · J1 calibration sweeps to −170° — the other arm must be out of the way
+- `arm off` closes every arm window, including the one started by `arm recal`
 
-### สั่งยังไง (ทีละแขน)
+### Logging incidents for analysis (`arm broke`) — do this before recal
+
+The system logs every move automatically from `arm start` (start pose → target pose, J1 load along the way, speed, who commanded it, controller result)
+When something happens, type this right away — it shows the latest moves so you can pick when it happened (Enter = the latest)
 
 ```text
-arm calibrate left              ทุกข้อ ทีละขั้นตามลำดับใน LEFT_CAL_ORDER (= arm calibrate left all) — ติดมือไว้ได้
-arm calibrate left 1            ข้อเดียว (เช่นข้อที่รูด)
-arm calibrate left 2 6 5 4 3 1  ทีละข้อตามลำดับที่ใส่เอง
-arm calibrate left 456 123      กลุ่มละหลายข้อพร้อมกัน — ห้ามรวมข้อ 5 กับ 6 ตอนติดมือ
+arm broke slipped right          right arm belt slipped (symptoms: slipped hit stuck dropped noise other)
+arm broke slipped right j1 clunk going down   name the joint + add a note
+arm broke list                   show the log
+arm broke report                 summary: which poses/paths had incidents, J1 load, which poses to fix
+arm j1-load [left|right]         J1 load for every pose (100% = during calibration, which has never slipped)
 ```
 
-**ทีละขั้น:** ก่อนแต่ละขั้นจะบอกว่าข้อไหนจะวิ่งไปทางไหนแล้วกลับมาที่มุมเท่าไหร่ แล้วรอ Enter
-(ดูว่าทางโล่งก่อนกด · `Ctrl+C` ตอนรอ = หยุดตรงนั้น แขนไม่ขยับต่อ · ระหว่างข้อกำลังหมุน Ctrl+C หยุดแขนไม่ได้ ต้องปิดไฟแขน)
-ข้อที่ calibrate เสร็จจะไปท่าหลัง calibrate (`after_calibrate` ใน `ar_dual/config/zero_trims.yaml` เช่นข้อมือตรง 0°)
-**ทันที** ก่อนข้อถัดไปหมุน
+- Files are on the Pi in `~/Humanoi/ros2_ws/arm_logs/` (`moves-<date>.jsonl` + `incidents.jsonl`) — can be sent off for analysis
+- Logged positions are the board's step counts (the motors have no encoders); when a belt slips the numbers still show the commanded pose — that's why you must recal after every slip
+- `arm teach` reports the J1 load every time a pose is saved; over 100% = the arm reaches farther from the J1 axis than during calibration
 
-**ทำไมลำดับ 2 6 5 4 3 1** — จำลองการกวาดของแต่ละข้อในโมเดลแขน + มือ + เสา เริ่มจากทุกท่าที่สอนไว้ (และท่าที่ J1 ห้อยลงตอนตัดไฟ):
+### How to run it (one arm at a time)
 
-- ทั้ง 6 ข้อพร้อมกัน (`all` แบบต้นฉบับ): ข้อ 5 กับ 6 ถึงปลายสวิตช์พร้อมกัน มือพับเข้าหาแขนตัวเอง — ตอนนี้ `all` = ทีละขั้นแทน
-- ข้อ 2 ก่อน: ถ้าไฟดับตอนแขนยกเข้าหาตัว (ต้นแขนยก ข้อศอกงอ มือใกล้เสา/หัว) แล้วหมุนข้อมือก่อน มือชนเสา — ข้อ 2 กางต้นแขนออกจากตัวก่อน
-- ข้อ 6 ก่อนข้อ 5: แขนขวาข้อ 5 พับไปทางสวิตช์ ถ้าข้อ 6 ค้างอยู่ปลาย (เช่นท่า cal1/cal2 J6 = 170°) มือชน link 4
-- ข้อมือตรงทันที: ถ้าข้อ 5 ค้างที่ท่าพักเฟิร์มแวร์ (งอ ~52°) ตอนข้อ 4 หมุน มือกวาดไปชนฐานแขน/เสา
-- ข้อ 2 ก่อนข้อ 3: แขนซ้ายจากท่าที่ยกแขนเข้าหาตัว (move_readyP3, helloL2, cam_ca1) ข้อ 3 วิ่งไปปลาย +52° มือชนเสา
-- ข้อ 1 สุดท้าย: ข้ออื่นตรงหมดแล้ว ภาระ J1 ตอนกวาด = 100% ตามที่ `arm j1-load` ใช้เทียบ (แขนยื่นน้อยที่สุด)
+```text
+arm calibrate left              all joints, step by step in LEFT_CAL_ORDER (= arm calibrate left all) — safe with the hand attached
+arm calibrate left 1            a single joint (e.g. the one that slipped)
+arm calibrate left 2 6 5 4 3 1  one joint at a time, in your own order
+arm calibrate left 456 123      several joints per group at once — never group J5 with J6 when the hand is attached
+```
 
-ผลจำลอง: จากท่าที่สอนไว้ไม่ชนเลย · จากท่าสุ่มทั่วช่วงข้อต่อ 300 ท่า/แขน ชน 4–5% (ลำดับ 6 5 4 2 3 1 ชน 8–9%)
-ที่เหลือคือท่าที่**ข้อมืองอมาก มือพับเข้าใกล้แขนตัวเอง**อยู่แล้ว — ขั้นข้อ 6/5 หมุนมือไปโดนแขน
+**Step by step:** before each step it tells you which joint will move which way and what angle it will return to, then waits for Enter
+(check the path is clear before pressing · `Ctrl+C` while waiting = stop right there, the arm won't move further · while a joint is turning, Ctrl+C can't stop the arm — switch off arm power)
+Each joint that finishes calibrating moves to the after-calibration pose (`after_calibrate` in `ar_dual/config/zero_trims.yaml`, e.g. wrist straight at 0°)
+**immediately**, before the next joint turns
 
-โมเดลเป็นค่าประมาณ (มือเป็นกล่อง 3 ก้อน เสาเป็นกล่อง) **และไม่มีโต๊ะ กล่อง คน ผนัง** — ขั้นสุดท้าย (ข้อ 1) กวาดทั้งแขน ~176°
-ต้องให้รอบหุ่นโล่ง (หน้างาน: ถอยออกจากโต๊ะก่อน calibrate) · ครั้งแรกให้ดูทีละขั้น ถ้าขั้นไหนใกล้ชนให้จดขั้นนั้นแล้วแจ้ง
+**Why the order 2 6 5 4 3 1** — we simulated each joint's sweep on the arm + hand + mast model, starting from every taught pose (and the pose J1 sags into when power is cut):
 
-**ไฟดับตอนแขนอยู่ท่าแปลก** (ชน / รูด / ปุ่มฉุกเฉิน / แบตหมด): ดูทุกขั้นก่อนกด Enter — ถ้าขั้นนั้นจะหมุนมือเข้าหาแขน/เสา
-ให้ `Ctrl+C` แล้วสั่งลำดับเองโดยเอาข้อนั้นไว้ทีหลัง เช่น `arm calibrate left 2 5 6 4 3 1` · ปิดไฟตามแผน = จอดแขนท่าปกติก่อน
-(ไม่ปิดตอนข้อมือพับสุดหรือมืออยู่ใกล้หัว)
+- All 6 joints at once (the original `all`): J5 and J6 reach their switch ends together and the hand folds into its own arm — `all` now means step by step instead
+- J2 first: if power was lost with the arm raised toward the body (upper arm raised, elbow bent, hand near the mast/head) and the wrist turns first, the hand hits the mast — J2 swings the upper arm away from the body first
+- J6 before J5: on the right arm J5 folds toward its switch; if J6 is left at its end (e.g. poses cal1/cal2 with J6 = 170°) the hand hits link 4
+- Wrist straightened immediately: if J5 is still at the firmware rest pose (bent ~52°) while J4 turns, the hand sweeps into the arm base/mast
+- J2 before J3: on the left arm, from poses with the arm raised toward the body (move_readyP3, helloL2, cam_ca1), J3 runs to its +52° end and the hand hits the mast
+- J1 last: all other joints are straight by then, so the J1 load during the sweep = 100%, the reference `arm j1-load` compares against (minimum reach)
 
-ระหว่างทำจะแสดงผลทีละข้อ:
+Simulation result: no collisions from any taught pose · from 300 random poses per arm across the joint range, 4–5% collide (order 6 5 4 2 3 1: 8–9%)
+The rest are poses where the **wrist is already sharply bent with the hand folded close to its own arm** — the J6/J5 steps swing the hand into the arm
 
-- `✓ J5 เจอสวิตช์แล้ว` — ข้อนั้นผ่าน
-- `✗ J5 ... FAIL` — หมุนครบระยะแล้วไม่เจอสวิตช์ บอร์ดหยุดข้อนั้นให้เอง (ไม่หมุนต่อจนชน) และโปรแกรมจบพร้อมแจ้ง
-  มักเป็นมอเตอร์ข้อนั้นหมุนกลับด้าน → `arm dir <แขน> <6 หลัก>` แล้ว calibrate ข้อนั้นใหม่ · หรือสวิตช์/สายหลุด
-- `USB หลุดระหว่าง calibrate` — ปกติตอนมอเตอร์หมุน แขนทำต่อเอง โปรแกรมรอต่อใหม่ให้
-- จบเมื่อขึ้น `calibrate ครบตามที่สั่งแล้ว` — **ไม่ต้องกด Ctrl+C**
+The model is approximate (hand = 3 boxes, mast = a box) **and has no table, tray, people or walls** — the last step (J1) sweeps the whole arm ~176°
+Keep the area around the robot clear (on site: move away from the table before calibrating) · the first time, watch each step; if any step comes close to a collision, note that step and report it
 
-**ระหว่าง calibrate:**
+**Power lost while the arm was in an odd pose** (collision / slip / emergency stop / dead battery): look at every step before pressing Enter — if a step would turn the hand into the arm/mast,
+press `Ctrl+C` and run your own order with that joint last, e.g. `arm calibrate left 2 5 6 4 3 1` · planned power-off = park the arm in a normal pose first
+(don't switch off with the wrist fully folded or the hand near the head)
 
-- ครั้งแรกหลังย้ายสาย ดูให้แน่ใจว่าแขนที่ขยับคือแขนที่สั่ง — ไม่ใช่ หรือมือกำลังจะชน ให้ปิดไฟแขนทันที
-- รอบแขนโล่ง สาย USB หย่อนพ้นรัศมีแขน (ฐาน J1 หมุนไปถึง −170°) อีกแขนต้องไม่อยู่ในทาง
-- ข้อที่ไม่ได้สั่งไม่ขยับ — แต่ถ้าเพิ่งเปิดไฟแขน ต้อง calibrate ให้ครบทั้ง 6 ข้อก่อนใช้งาน
-- ก่อน calibrate ครบ อย่าสั่ง `arm goto` / `arm run` กับแขนนั้น — ตัวเลขของข้อที่ยังไม่ calibrate ไม่ใช่ตำแหน่งจริง
-  (MoveIt ไม่ยอมวางแผนเองถ้าข้อไหนหลุดช่วง แต่คำสั่งตรงไม่เช็ก)
+Progress is shown joint by joint:
 
-### ทิศมอเตอร์ (`arm dir`)
+- `✓ J5 found the switch` — that joint passed
+- `✗ J5 ... FAIL` — rotated the full range without finding the switch; the board stops that joint itself (it doesn't keep turning into a crash) and the program exits with a message
+  Usually that joint's motor turns the wrong way → `arm dir <arm> <6 digits>`, then recalibrate that joint · or a switch/wire is loose
+- `USB dropped during calibration` — normal while the motors turn; the arm carries on and the program waits to reconnect
+- Done when it shows `all requested joints calibrated` — **no need to press Ctrl+C**
 
-`arm dir <left|right> <J1..J6>` — 6 หลัก 0/1 ตามลำดับ J1..J6, `1` = ข้อนั้นมอเตอร์หมุนกลับด้านจากปกติ
-เช่น `arm dir right 000010` = J5 แขนขวากลับทิศ · `arm dir right 000000` = ปกติทุกข้อ
-เก็บในบอร์ดของแขนนั้น ใช้ทั้งตอน calibrate และตอนวิ่ง — ตั้งแล้วต้อง calibrate ข้อนั้นใหม่
+**During calibration:**
 
-**เช็กทิศก่อน calibrate ด้วย `arm jog`** (ไม่ต้อง calibrate ก่อน ระบบแขนต้องปิดอยู่):
+- The first time after moving cables, make sure the arm that moves is the one you commanded — if not, or the hand is about to collide, switch off arm power immediately
+- Keep the area around the arm clear, with the USB cable slack outside the arm's reach (the J1 base rotates to −170°); the other arm must be out of the way
+- Joints you didn't specify don't move — but right after arm power-on, all 6 joints must be calibrated before use
+- Until calibration is complete, don't `arm goto` / `arm run` that arm — the uncalibrated joints' numbers aren't real positions
+  (MoveIt refuses to plan if any joint is out of range, but direct commands don't check)
+
+### Motor direction (`arm dir`)
+
+`arm dir <left|right> <J1..J6>` — 6 digits 0/1 in order J1..J6, `1` = that joint's motor turns opposite to normal
+e.g. `arm dir right 000010` = right arm J5 reversed · `arm dir right 000000` = all joints normal
+Stored on that arm's board and used both during calibration and in motion — after setting it, recalibrate that joint
+
+**Check the direction before calibrating with `arm jog`** (no calibration needed; the arm system must be off):
 ```bash
-arm jog right 1        # J1 แขนขวา: ไปทางสวิตช์ 5° → กลับ → อีกทาง 5° → กลับ (กด Enter ก่อนขยับ)
+arm jog right 1        # right arm J1: 5° toward the switch → back → 5° the other way → back (press Enter before it moves)
 ```
-ขาแรกต้องหมุน**เข้าหา**ลิมิตสวิตช์ของข้อนั้น ถ้าหมุนหนี = มอเตอร์กลับทิศ **ห้าม calibrate**
-(ข้อนั้นจะวิ่งหนีสวิตช์จนครบระยะเต็ม +15% ถึงจะหยุด — J1 คือ ~390° เกินหนึ่งรอบ ชนหรือดึงสายขาดได้)
-โปรแกรมพิมพ์คำสั่ง `arm dir` ที่ต้องใช้ให้เลย (กลับเฉพาะหลักของข้อนั้น) → ตั้งแล้ว `arm jog` ซ้ำ ต้องเข้าหาสวิตช์ก่อนค่อย calibrate
-`JD` กลับทิศทั้งตอน calibrate และตอนวิ่งพร้อมกัน — ขาแรกของ jog ไปทางไหน calibrate ก็วิ่งไปทางนั้น
+The first leg must turn **toward** that joint's limit switch; if it turns away = motor reversed — **do not calibrate**
+(that joint would run away from the switch for the full range +15% before stopping — for J1 that's ~390°, more than a full turn, enough to crash or rip cables)
+The program prints the `arm dir` command you need (flipping only that joint's digit) → set it, then `arm jog` again; it must go toward the switch before you calibrate
+`JD` reverses both calibration and motion together — whichever way the first jog leg goes, calibration goes the same way
 
-### ค่าชดเชยศูนย์ — แก้เอง (`arm trim`)
+### Zero trim — fix it yourself (`arm trim`)
 
-ข้อตั้งตรงจริง (วัดด้วยระดับน้ำ) แต่ตัวเลขไม่เป็น 0 → แก้ได้เองไม่ต้องเปิดไฟล์ (ค่าใหม่ = ค่าเดิม − มุมที่อ่านได้)
+A joint is truly straight (checked with a spirit level) but its reading isn't 0 → fix it yourself without opening the file (new trim = old trim − measured angle)
 ```bash
-arm trim                   # ดูค่าชดเชยทั้งสองแขน
-arm trim right 5           # J5 แขนขวาตรงจริงอยู่ตอนนี้ (ระบบแขนเปิด + จัดใน MoveIt) — อ่านมุมเอง
-arm trim right 5 3.2       # หรือพิมพ์มุมที่เห็นตอนข้อตรงจริงเอง (องศา)
-arm trim right 5 =-17      # หรือตั้งค่าชดเชยตรงๆ
+arm trim                   # show the trims for both arms
+arm trim right 5           # right arm J5 is truly straight right now (arm system on + posed in MoveIt) — reads the angle itself
+arm trim right 5 3.2       # or type the angle you see when the joint is truly straight (degrees)
+arm trim right 5 =-17      # or set the trim directly
 ```
-- ถามยืนยันก่อนแก้ · เปลี่ยนเกิน 20° ถามซ้ำ (พิมพ์ผิด / ข้อยังไม่ได้ calibrate?) · สำรองไฟล์ + จดบรรทัดประวัติในไฟล์ทุกครั้ง
-- แขนนั้นมีท่าที่สอนไว้ → ถามว่า "ตอนนี้ท่าไปถูกที่ไหม": **y** = เลื่อนตัวเลขข้อนั้นทุกท่าให้ไปที่เดิม ·
-  **n** = คงตัวเลข (ท่าที่สอนตอนค่ายังถูก เช่นก่อนย้ายสวิตช์ จะกลับไปถูกที่)
-- ระบบแขนปิดอยู่ → เขียนลงบอร์ดให้เลย · เปิดอยู่ → `arm off` → `arm zero <แขน>` → `arm start` (ไม่ต้อง calibrate ใหม่)
-  ระหว่างนั้น `arm teach` / `goto` / `run` ถูกกัน เพราะบอร์ดยังใช้ค่าเดิม ตัวเลขจะคลาดเท่าที่แก้
-- แก้บนแขนซ้ายเกิน ~0.5° → ถ้าหยิบกล่องพลาด ทำ `arm tray-teach` ใหม่ (ค่ากล้องคำนวณจากตัวเลขเดิม)
-- แก้บน Pi แล้วบอก Claude ให้ดึงไฟล์กลับเข้า repo บน PC
+- Asks for confirmation before changing · changes over 20° ask again (typo / joint not calibrated?) · backs up the file + writes a history line into it every time
+- If that arm has taught poses → asks "Do the poses currently go to the right place?": **y** = shift that joint's value in every pose so they go to the same place as before ·
+  **n** = keep the values (poses taught while the trim was still correct, e.g. before a switch was moved, will go back to the right place)
+- Arm system off → writes to the board right away · running → `arm off` → `arm zero <arm>` → `arm start` (no recalibration needed)
+  Until then `arm teach` / `goto` / `run` are blocked, because the board still uses the old value and positions would be off by the change
+- Changed the left arm by more than ~0.5° → if tray picks miss, redo `arm tray-teach` (the camera values were computed from the old numbers)
+- After changing it on the Pi, ask Claude to pull the file back into the repo on the PC
 
-### เปลี่ยนมอเตอร์ / ไดรเวอร์ J1 (MKS SERVO42C)
+### Replacing the J1 motor / driver (MKS SERVO42C)
 
-J1 = มอเตอร์ NEMA17 + กล่องเกียร์ 10:1 + สายพาน 4:1 · ไดรเวอร์ SERVO42C ติดหลังมอเตอร์ · Teensy ส่ง STEP/DIR 400 พัลส์ต่อรอบมอเตอร์
-เฟิร์มแวร์ / ROS ไม่ต้องแก้ ถ้าตั้งไดรเวอร์ตามนี้
+J1 = NEMA17 motor + 10:1 gearbox + 4:1 belt · SERVO42C driver mounted on the back of the motor · the Teensy sends STEP/DIR at 400 pulses per motor revolution
+No firmware / ROS changes needed if the driver is set up as below
 
-**บนโต๊ะ (ก่อนประกอบเข้าแขน)**
-1. มอเตอร์ใหม่ที่แกนยาวกว่าเดิม (เช่น 42HB40 แกน 24 มม.) ตัดแกนให้เหลือ ~11 มม. จากบ่า (เท่าตัวเดิม 11.1) ปิดเทปหน้ามอเตอร์กันเศษเหล็ก
-2. ติดแม่เหล็กที่แถมมากับ SERVO42C ที่**ท้ายแกนมอเตอร์** (แม่เหล็กแบ่งขั้วตามขวาง ใช้ของ MKS เท่านั้น)
-3. ยึดบอร์ดหลังมอเตอร์ ชิปกลางบอร์ดตรงแกน ห่างแม่เหล็ก ~1–2 มม. · เปิดไฟแล้ว `Magnet loss` ต้องหาย
-   (วางบอร์ดห่างมอเตอร์ = ขึ้น Magnet loss เสมอ เป็นเรื่องปกติ)
-4. สายมอเตอร์: คู่ขดลวดหนึ่งเข้า A+/A− อีกคู่เข้า B+/B− (หาคู่ด้วยมัลติมิเตอร์ ~ไม่กี่โอห์ม) — คู่ผิด = มอเตอร์สั่นไม่หมุน / Cal ไม่ผ่าน
-5. ตั้งเมนูให้เหมือนแขนซ้าย: **Mstep 2 · Ma 1200 · En Hold · Dir CW · Mplyer Enable** · Protect / AutoSDO / UART / 0_Mode Disable
-6. **Cal** ในเมนูตอนมอเตอร์ไม่มีภาระ (บนโต๊ะ หรือปลดสายพาน J1 แล้วรองแขนไว้) — อย่ากด Cal ตอนบอร์ดยังไม่ยึดกับมอเตอร์
+**On the bench (before fitting to the arm)**
+1. A new motor with a longer shaft than the original (e.g. 42HB40, 24 mm shaft): cut the shaft to ~11 mm from the shoulder (same as the original 11.1), tape over the motor face to keep metal filings out
+2. Fit the magnet supplied with the SERVO42C on the **rear end of the motor shaft** (diametrically magnetized — use only the MKS one)
+3. Mount the board on the back of the motor with the center chip on the shaft axis, ~1–2 mm from the magnet · after power-on `Magnet loss` must disappear
+   (with the board away from the motor it always shows Magnet loss — that's normal)
+4. Motor wires: one coil pair to A+/A−, the other to B+/B− (find the pairs with a multimeter, a few ohms) — wrong pairing = motor vibrates without turning / Cal fails
+5. Set the menu to match the left arm: **Mstep 2 · Ma 1200 · En Hold · Dir CW · Mplyer Enable** · Protect / AutoSDO / UART / 0_Mode Disable
+6. Run **Cal** from the menu with the motor unloaded (on the bench, or with the J1 belt off and the arm supported) — don't press Cal while the board isn't mounted on the motor
 
-**ประกอบเข้าแขน** (ปิดไฟแขน · รองแขนไว้ J1 จะร่วงตอนไม่มีไฟ)
-7. สายสัญญาณ STP / DIR / COM / EN จาก Teensy เสียบแบบเดียวกับบอร์ดเดิม · ไฟ 24V เส้นเดิม
-8. ประกอบมอเตอร์เข้ากล่องเกียร์ ใส่สายพาน ตั้งความตึง
-9. เปิดไฟแขน: J1 ต้องล็อกแข็ง จอไม่ขึ้น error
+**Fitting to the arm** (arm power off · support the arm — J1 drops without power)
+7. Signal wires STP / DIR / COM / EN from the Teensy connect the same way as on the old board · same 24V supply wire
+8. Fit the motor to the gearbox, install the belt, set the tension
+9. Switch on arm power: J1 must lock firmly, with no error on the display
 
-**ทดสอบ** (ระบบแขนปิดอยู่ · รอบแขนโล่ง · มือพร้อมปิดไฟแขน)
+**Testing** (arm system off · area around the arm clear · hand ready on the arm power switch)
 ```bash
-arm jog right 1            # ขาแรกต้องหมุนเข้าหาสวิตช์ J1 — หนี = arm dir right 100000 แล้ว jog ซ้ำ
-arm jog right 1 20 2       # หมุน ±20° 2 รอบ — ฟังเสียง / ดูจอว่าไม่ขึ้น error · จบต้องกลับที่เดิม
-arm calibrate right        # ทีละขั้น 2 6 5 4 3 1 (J1 ขั้นสุดท้าย)
-arm start right            # แล้ว arm moveit: J1 ที่ 0° แขนต้องตรง — ไม่ตรง: จัดให้ตรงด้วยระดับน้ำ แล้ว arm trim right 1
-arm j1-load right          # ท่าที่จะใช้ไม่ควรเกิน 100%
+arm jog right 1            # first leg must turn toward the J1 switch — away = arm dir right 100000, then jog again
+arm jog right 1 20 2       # rotate ±20°, 2 cycles — listen / check the display shows no error · must end where it started
+arm calibrate right        # step by step 2 6 5 4 3 1 (J1 last)
+arm start right            # then arm moveit: at J1 0° the arm must be straight — if not: straighten it with a spirit level, then arm trim right 1
+arm j1-load right          # poses you'll use should not exceed 100%
 ```
-ค่าชดเชยศูนย์ J1 (`zero_trims.yaml`) ผูกกับตำแหน่งลิมิตสวิตช์ ไม่ใช่มอเตอร์ — ไม่ได้ย้ายสวิตช์ ค่าเดิมใช้ได้ แต่เช็กข้อ "0° แขนตรง" ทุกครั้ง
+The J1 zero trim (`zero_trims.yaml`) is tied to the limit switch position, not the motor — if the switch wasn't moved the old value still applies, but always check "0° = arm straight"
 
 ---
 
-## 5. ปัญหาที่เคยเจอ
+## 5. Known issues
 
-| อาการ | สาเหตุ | แก้ |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `Waiting for at least 1 matching subscription(s)` | ตัวเล่นโปรแกรมไม่ได้เปิด | `arm player` ในอีกหน้าต่าง |
-| `ระบบแขนเปิดอยู่แล้ว — ห้ามเปิดซ้อน` | มีระบบแขนเปิดอยู่แล้ว | ใช้ตัวเดิม หรือ `arm off` แล้วเริ่มใหม่ |
-| `Controller already loaded`, `Unknown header C1/P0/JA` | เปิดระบบแขนซ้อน 2 ชุด | `arm off` → calibrate ใหม่ |
-| `หาบอร์ด Teensy แขน... ไม่เจอ` | บอร์ดยังไม่ได้ตั้งชื่อ / ไฟแขนปิด / ค้างอยู่ใน calibrate | `arm ports` ดูก่อน · ยังไม่มีชื่อ → `arm identify` · ค้าง → ปิด-เปิดไฟแขน |
-| `arm ports` ขึ้น `ไม่ตอบ` | บอร์ดกำลัง calibrate หรือระบบแขนเปิดใช้พอร์ตอยู่ | รอ calibrate จบ / `arm off` |
-| `มีบอร์ดชื่อ 'left' สองตัว` | ตั้งชื่อซ้ำ | `arm identify` ใหม่ |
-| calibrate ขึ้น `✗ J... FAIL` | มอเตอร์ข้อนั้นหมุนกลับด้าน หรือสวิตช์/สายหลุด | `arm jog <แขน> <ข้อ>` ดูว่าขาแรกเข้าหาสวิตช์ไหม → หนี = `arm dir` ตามที่ jog บอก → calibrate ข้อนั้นใหม่ |
-| `ค่าชดเชยศูนย์แขน ... เพิ่งแก้ (arm trim)` ตอน teach / goto / run | แก้ค่าชดเชยตอนระบบแขนเปิด บอร์ดยังใช้ค่าเดิม | `arm off` → `arm zero <แขน>` → `arm start` |
-| SERVO42C ขึ้น `Magnet loss!` | บอร์ดไม่ได้ยึดหลังมอเตอร์ / ไม่มีแม่เหล็กท้ายแกน / ห่างหรือเยื้อง | ติดแม่เหล็ก ยึดบอร์ดให้ชิปตรงแกน ห่าง ~1–2 มม. แล้ว Cal ใหม่ |
-| calibrate แล้วมือชน | หลายข้อหมุนพร้อมกัน / ข้อหมุนตอนข้อมือยังงอ | `arm calibrate <แขน>` (ทีละขั้น ลำดับที่ตั้งไว้) — ชนขั้นไหนให้จดขั้นนั้นแล้วแจ้ง |
-| jog ใน MoveIt ไม่ขยับ แต่ calibrate ขยับได้ | ข้ออื่นยังไม่ได้ calibrate (เช่นหลังไฟดับ) ตัวเลขหลุดช่วง MoveIt ไม่ยอมวางแผน | calibrate ให้ครบทุกข้อ (`arm recal <แขน>`) |
-| ขยับใน RViz แล้วแขนจริงหมุนกลับทิศกับโมเดล | ทิศข้อนั้นในบอร์ดกับในโมเดลไม่ตรงกัน | ตรวจข้อนั้นด้วย calibrate ก่อน แล้วแจ้งให้แก้ (อย่าแก้ไฟล์โมเดลเอง) |
-| `path tolerance violation` | สั่งเร็วเกิน มอเตอร์ตามไม่ทัน | ใช้ความเร็วปกติ 0.19 (เพดาน — บอร์ดจำกัด J1 ไว้ 11.25°/s) |
-| สายพานรูด / ท่าเพี้ยน | แขนยื่นห่างแกน J1 มาก (ภาระ J1 เกิน 100%) หรือสายพานหย่อน | `arm broke slipped <แขน>` จดไว้ก่อน → `arm recal <แขน> 1` · ดูท่าที่หนัก: `arm j1-load` |
-| `แขนขวาไม่มีท่า '...'` | ท่านั้นยังไม่ได้ teach ให้แขนนั้น (ท่าแยกตามแขน) | `arm list` ดูชื่อท่าของแต่ละแขน → `arm teach <แขน> <ท่า>` |
-| โยกสวิตช์รีโมทแล้วแขนไม่ขยับ | ยังไม่ได้ยกสวิตช์ขึ้นก่อน / SWD ลงอยู่ / ตัวเล่นโปรแกรมไม่เปิด | ดูหน้าต่าง `arm remote` ว่าขึ้นอะไร — ยกสวิตช์ขึ้นแล้วโยกลงใหม่ |
-| `arm remote` ขึ้น `ไม่เจอ Mega` | Mega ไม่ได้เสียบที่ Pi | ปิดไฟแขน → เสียบ USB ของ Mega เข้า Pi |
-| RViz ไม่ขึ้น | เดสก์ท็อป Pi ยังไม่ได้ล็อกอิน | เปิด Pi Connect ให้เห็นหน้าจอก่อน แล้ว `arm moveit` ใหม่ |
+| `Waiting for at least 1 matching subscription(s)` | Program player isn't running | `arm player` in another window |
+| `arm system is already running — don't start a second one` | An arm system is already running | Use the existing one, or `arm off` and start again |
+| `Controller already loaded`, `Unknown header C1/P0/JA` | Two arm systems started at once | `arm off` → recalibrate |
+| `Teensy board for arm ... not found` | Board not named yet / arm power off / stuck in calibration | Check `arm ports` first · no name → `arm identify` · stuck → power-cycle the arm |
+| `arm ports` shows `no response` | Board is calibrating, or the arm system has the port open | Wait for calibration to finish / `arm off` |
+| `two boards named 'left'` | Duplicate name | Run `arm identify` again |
+| calibrate shows `✗ J... FAIL` | That joint's motor turns the wrong way, or a switch/wire is loose | `arm jog <arm> <joint>` to see if the first leg goes toward the switch → away = `arm dir` as jog suggests → recalibrate that joint |
+| `zero trim for the ... arm was just changed (arm trim)` during teach / goto / run | Trim was changed while the arm system was running; the board still uses the old value | `arm off` → `arm zero <arm>` → `arm start` |
+| SERVO42C shows `Magnet loss!` | Board not mounted on the back of the motor / no magnet on the shaft end / too far or off-center | Fit the magnet, mount the board with the chip on the shaft axis ~1–2 mm away, then Cal again |
+| Hand collides during calibration | Several joints turning at once / a joint turning while the wrist is still bent | `arm calibrate <arm>` (step by step, configured order) — note which step collided and report it |
+| Jogging in MoveIt doesn't move the arm, but calibration does | Other joints not calibrated yet (e.g. after a power cut); values out of range so MoveIt refuses to plan | Calibrate all joints (`arm recal <arm>`) |
+| Moving in RViz turns the real arm opposite to the model | That joint's direction on the board doesn't match the model | Check that joint with calibration first, then report it for a fix (don't edit the model files yourself) |
+| `path tolerance violation` | Commanded too fast, the motors can't keep up | Use the normal speed 0.19 (the cap — the board limits J1 to 11.25°/s) |
+| Belt slip / poses off | Arm reaching far from the J1 axis (J1 load over 100%) or a loose belt | Log it first with `arm broke slipped <arm>` → `arm recal <arm> 1` · find heavy poses: `arm j1-load` |
+| `right arm has no pose '...'` | That pose hasn't been taught for that arm (poses are per arm) | `arm list` to see each arm's poses → `arm teach <arm> <pose>` |
+| Flipping the remote switch doesn't move the arm | Switch wasn't flipped up first / SWD is down / program player not running | Check what the `arm remote` window shows — flip the switch up, then down again |
+| `arm remote` shows `Mega not found` | Mega isn't plugged into the Pi | Switch off arm power → plug the Mega's USB into the Pi |
+| RViz doesn't appear | Pi desktop isn't logged in | Open Pi Connect so you can see the screen first, then `arm moveit` again |
 
 ---
 
-## 6. ใช้บน PC (แขนจริงเสียบ USB เข้า PC / ซิม ไม่ต้องมี Pi)
+## 6. Using it on a PC (real arm on the PC's USB / sim, no Pi needed)
 
-คำสั่ง `arm` ชุดเดียวกับบน Pi — พิมพ์ใน **หน้าต่าง WSL (Ubuntu-24.04)** ไม่ใช่ PowerShell
-(เปิดได้จาก Windows Terminal → Ubuntu-24.04 หรือพิมพ์ `wsl -d Ubuntu-24.04` ใน PowerShell)
-คำสั่งคือ `Humanoi/scripts/arm_pc.sh` (alias `arm` อยู่ใน `~/.bashrc` ของ WSL แล้ว)
+The same `arm` commands as on the Pi — type them in a **WSL (Ubuntu-24.04) window**, not PowerShell
+(open it from Windows Terminal → Ubuntu-24.04 or type `wsl -d Ubuntu-24.04` in PowerShell)
+The command is `Humanoi/scripts/arm_pc.sh` (the `arm` alias is already in WSL's `~/.bashrc`)
 
-ต่างจาก Pi:
+Differences from the Pi:
 
-- **พอร์ตเป็น COM ของ Windows** (เช่น `COM9`) — `arm ports` ขึ้นเป็น COM, `arm name COM9 left`
-  หาเองจากชื่อแขนในบอร์ดเหมือน Pi · บอร์ดที่ยังไม่ได้ตั้งชื่อ: `arm identify` หรือ `arm name COMx left|right`
-  หรือบังคับพอร์ตเอง: `LEFT_TEENSY=COM9 arm start left`
-- `arm start` เปิด **สะพาน serial** ให้เอง: Windows เปิด COM ตรง → TCP → WSL เห็นเป็น `/tmp/ttyV_left` `/tmp/ttyV_right`
-  (หน่วง ~1.3 ms ต่อรอบ) — ปิด `arm start` ด้วย Ctrl+C แล้วสะพานปิดตาม · ถ้าหน้าต่างค้าง/ถูกปิดทิ้ง สั่ง `arm off`
-- `arm start sim` = แขนจำลองทั้งคู่ (ไม่ต้องเสียบบอร์ด) — ใช้ลองโปรแกรม/จัดท่า แทน `run_dual_sim.bat` ได้
-- `arm moveit` เปิด RViz **หน้าเปล่า** (ตั้งใจ — โหลด config ตอนเปิดบน WSLg แล้วเมาส์คลิกไม่ได้) →
+- **Ports are Windows COM ports** (e.g. `COM9`) — `arm ports` shows COM ports, `arm name COM9 left`
+  Found automatically from the arm name on the board, as on the Pi · unnamed boards: `arm identify` or `arm name COMx left|right`
+  or force a port: `LEFT_TEENSY=COM9 arm start left`
+- `arm start` starts a **serial bridge** for you: Windows opens the COM port directly → TCP → WSL sees it as `/tmp/ttyV_left` `/tmp/ttyV_right`
+  (~1.3 ms latency per cycle) — closing `arm start` with Ctrl+C closes the bridge too · if a window hangs/was killed, run `arm off`
+- `arm start sim` = both arms simulated (no boards needed) — for trying programs/setting poses, replaces `run_dual_sim.bat`
+- `arm moveit` opens RViz **empty** (on purpose — loading the config at startup on WSLg stops mouse clicks from working) →
   **File > Open Config** → `/mnt/c/Users/User/Desktop/ar4/ar4_ws/install/ar_dual/share/ar_dual/config/dual_moveit.rviz`
-  · RViz ย่อแล้วกดเปิดไม่ขึ้น / ขึ้น `[WARN:COPY MODE]` → ปิดทุกหน้าต่าง WSL แล้วสั่ง `wsl --shutdown` ใน PowerShell
-- ไม่มี `arm remote` (รีโมทต่อกับ Mega บน Pi)
-- `arm calibrate` ทีละขั้น ลำดับเดียวกับ Pi (`LEFT_CAL_ORDER` / `RIGHT_CAL_ORDER` ใน `scripts/arm.sh`)
+  · RViz minimized and won't reopen / shows `[WARN:COPY MODE]` → close all WSL windows and run `wsl --shutdown` in PowerShell
+- No `arm remote` (the remote connects to the Mega on the Pi)
+- `arm calibrate` runs step by step, in the same order as on the Pi (`LEFT_CAL_ORDER` / `RIGHT_CAL_ORDER` in `scripts/arm.sh`)
 
 ```bash
-# หน้าต่าง WSL 1
+# WSL window 1
 arm ports
 arm calibrate left
-arm start              # หรือ arm start left / arm start sim
-# หน้าต่าง WSL 2
+arm start              # or arm start left / arm start sim
+# WSL window 2
 arm player
-# หน้าต่าง WSL 3
+# WSL window 3
 arm moveit
 arm teach left act1
 arm run pick2
 ```
 
-ไฟล์ท่าบน PC (`ar4\ar4_ws\src\ar_program\config\programs.yaml`) เป็นคนละไฟล์กับบน Pi —
-`scripts/sync_to_pi.sh` เขียนทับไฟล์บน Pi (สำรองเป็น `programs.yaml.bak`) ถ้า teach ท่าไว้บน Pi ให้ดึงกลับมา PC ก่อน
+The pose file on the PC (`ar4\ar4_ws\src\ar_program\config\programs.yaml`) is a different file from the one on the Pi —
+`scripts/sync_to_pi.sh` overwrites the Pi's file (backed up as `programs.yaml.bak`); if you taught poses on the Pi, pull them back to the PC first
 
-ซิมแบบเดิม (ไม่ใช้ `arm`): ดับเบิลคลิก `C:\Users\User\Desktop\ar4\run_dual_sim.bat` — เปิด 3 หน้าต่างให้เลย
+Old-style sim (without `arm`): double-click `C:\Users\User\Desktop\ar4\run_dual_sim.bat` — it opens 3 windows for you
 
 ---
 
-## 7. คำสั่งเต็ม (ถ้าคำสั่ง `arm` ใช้ไม่ได้)
+## 7. Full commands (if the `arm` command doesn't work)
 
-เข้า container ก่อนทุกหน้าต่าง: `docker exec -it humanoi_ros bash`
+Enter the container first in every window: `docker exec -it humanoi_ros bash`
 
 ```bash
-# หาพอร์ต / ตั้งชื่อบอร์ด (ระบบแขนต้องปิดอยู่)
+# find ports / name boards (the arm system must be off)
 ros2 run ar_dual ar_ports.py --list
-ros2 run ar_dual ar_ports.py                 # พิมพ์ left=<พอร์ต> right=<พอร์ต>
+ros2 run ar_dual ar_ports.py                 # prints left=<port> right=<port>
 ros2 run ar_dual ar_ports.py --identify
-ros2 run ar_dual ar_ports.py --dir <พอร์ต> 000010
-# calibrate (ทีละแขน)
-ros2 run ar_dual ar_calibrate.py <พอร์ตแขน> --arm left --step 2 6 5 4 3 1
-# เปิดระบบสองแขน (left_hw/right_hw = real | mock)
-ros2 launch ar_dual dual_hardware.launch.py left_port:=<พอร์ตซ้าย> right_port:=<พอร์ตขวา> left_hw:=real right_hw:=real
-# ตัวเล่นโปรแกรม
+ros2 run ar_dual ar_ports.py --dir <port> 000010
+# calibrate (one arm at a time)
+ros2 run ar_dual ar_calibrate.py <arm_port> --arm left --step 2 6 5 4 3 1
+# start the dual-arm system (left_hw/right_hw = real | mock)
+ros2 launch ar_dual dual_hardware.launch.py left_port:=<left_port> right_port:=<right_port> left_hw:=real right_hw:=real
+# program player
 ros2 launch ar_program arm_program.launch.py speed:=0.19
-# สั่งงาน
+# send commands
 ros2 topic pub --once /arm/run std_msgs/msg/String "{data: pick2}"
 ros2 topic pub --once /arm/run std_msgs/msg/String "{data: '@right:rest'}"   # = arm goto right rest
 ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}"
 ros2 run ar_program teach --list
 ros2 run ar_program teach --show pick2
-ros2 run ar_program teach <ชื่อท่า> --arm left
+ros2 run ar_program teach <pose_name> --arm left
 ros2 run ar_program teach --program pick2 rest/rest act1/- wait=1.0 -/act2
-ros2 run ar_program teach --delete <ชื่อท่า> --arm right
+ros2 run ar_program teach --delete <pose_name> --arm right
 ros2 run ar_program teach --delete-program pick2
 ```
 
-MoveIt (นอก container บนเดสก์ท็อป Pi): `bash ~/Humanoi/scripts/arm_moveit.sh`
+MoveIt (outside the container, on the Pi desktop): `bash ~/Humanoi/scripts/arm_moveit.sh`
 
-คำสั่ง `arm` คือ `~/Humanoi/scripts/arm.sh` (alias อยู่ใน `~/.bashrc` ของ Pi)
+The `arm` command is `~/Humanoi/scripts/arm.sh` (alias in the Pi's `~/.bashrc`)

@@ -15,7 +15,7 @@ slam_toolbox:
     scan_topic: /scan
     mode: mapping
 
-    # --- ทั่วไป ---
+    # --- general ---
     debug_logging: false
     throttle_scans: 1
     transform_publish_period: 0.02

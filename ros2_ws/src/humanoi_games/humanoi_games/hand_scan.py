@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""hand_scan — เช็กบอร์ดมือทุกตัวที่เสียบอยู่: servo ID ไหนตอบ ที่ baud ไหน ไฟเท่าไหร่ (อ่านอย่างเดียว ไม่ขยับ)
+"""hand_scan — check every plugged-in hand board: which servo IDs answer, at which baud, what voltage (read-only, nothing moves)
 
-  arm hand-scan        (บน Pi — ปิด arm player / arm rps / hand-teach / hand-calibrate ก่อน: ใช้พอร์ตมือเดียวกัน)
+  arm hand-scan        (on the Pi — close arm player / arm rps / hand-teach / hand-calibrate first: they use the same hand port)
 
-แทน tools\\scan_servos.py บน Windows · บอร์ด = Waveshare Bus Servo Adapter (CH343 1a86:55d3)
+Replaces tools\\scan_servos.py on Windows · board = Waveshare Bus Servo Adapter (CH343 1a86:55d3)
 """
 import glob
 import os
@@ -11,7 +11,7 @@ import sys
 
 from humanoi_games.amazinghand_node import find_ports, hand_boards, scalar
 
-IDS = list(range(1, 9)) + list(range(11, 19))  # ชุดมือขวา 1-8 · เผื่อชุดที่ตั้งเป็น 11-18
+IDS = list(range(1, 9)) + list(range(11, 19))  # right hand kit 1-8 · in case a kit is set to 11-18
 BAUDS = (1_000_000, 500_000, 250_000, 115_200)
 VOLT_MIN, VOLT_MAX = 4.8, 7.4
 
@@ -20,22 +20,22 @@ def main():
     from rustypot import Scs0009PyController
     from serial.tools import list_ports
     serials = {p.device: p.serial_number for p in list_ports.comports()}
-    owner = {v["board"]: (arm, v["kit"]) for arm, v in hand_boards().items()}  # หมายเลขบอร์ด -> (แขน, ชุดมือ)
+    owner = {v["board"]: (arm, v["kit"]) for arm, v in hand_boards().items()}  # board serial -> (arm, hand kit)
     ports = find_ports()
     if not ports:
-        print("✗ ไม่เจอบอร์ดมือเลย (Waveshare CH343 1a86:55d3) — เสียบ USB ของบอร์ดมือ")
+        print("✗ no hand board found (Waveshare CH343 1a86:55d3) — plug in the hand board's USB")
         return 1
     ok_any = False
     for port in ports:
         byid = [os.path.basename(p) for p in glob.glob("/dev/serial/by-id/*") if os.path.realpath(p) == port]
         arm, kit = owner.get(serials.get(port), (None, None))
-        th = {"left": "ซ้าย", "right": "ขวา"}
-        print(f"บอร์ด {port}  serial {serials.get(port, '?')}  {byid[0] if byid else ''}  "
-              + (f"= มือแขน{th[arm]} (ชุดมือ{th[kit]})" if arm else "(ไม่อยู่ใน hand_boards.yaml)"))
+        th = {"left": "left", "right": "right"}
+        print(f"Board {port}  serial {serials.get(port, '?')}  {byid[0] if byid else ''}  "
+              + (f"= {th[arm]} arm hand ({th[kit]} hand kit)" if arm else "(not in hand_boards.yaml)"))
         try:
             c = Scs0009PyController(serial_port=port, baudrate=BAUDS[0], timeout=0.02)
         except Exception as exc:
-            print(f"  ✗ เปิดพอร์ตไม่ได้ ({exc}) — มีโปรแกรมอื่นใช้อยู่? ปิด arm player / hand-teach ก่อน")
+            print(f"  ✗ can't open port ({exc}) — another program using it? Close arm player / hand-teach first")
             continue
         found_any = False
         for baud in BAUDS:
@@ -50,11 +50,11 @@ def main():
                 found.append(f"ID{sid} {volts:.1f}V{flag}")
             if found:
                 found_any = ok_any = True
-                print(f"  ✓ {baud} baud: {len(found)} ตัว — " + ", ".join(found))
+                print(f"  ✓ {baud} baud: {len(found)} servos — " + ", ".join(found))
         if not found_any:
-            print("  ✗ ไม่มีเซอร์โวตอบ — ไฟมือปิด / สายเซอร์โวไม่ได้ต่อ (ช่อง D V G) / jumper ไม่อยู่ที่ B (USB)")
+            print("  ✗ no servo answers — hand power off / servo cable not connected (D V G pins) / jumper not on B (USB)")
         del c
-    print(f"ไฟที่ปลอดภัย {VOLT_MIN}-{VOLT_MAX} V (⚠ = นอกช่วง ห้ามสั่งขยับ) · บอร์ดของแต่ละแขน: "
+    print(f"Safe voltage {VOLT_MIN}-{VOLT_MAX} V (⚠ = out of range, don't move) · each arm's board: "
           "humanoi_games/config/hand_boards.yaml")
     return 0 if ok_any else 1
 

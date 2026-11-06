@@ -1,10 +1,10 @@
 <?xml version="1.0"?>
-<!-- เหมือน room.sdf ทุกอย่าง + กล่องใหม่ 1 ก้อนที่ "ไม่อยู่ในแผนที่" (room.pgm ถูกสร้างจาก room.sdf
-     ก่อนกล่องนี้ถูกเพิ่ม) ใช้ทดสอบ M8 — หลบสิ่งกีดขวางที่ global/local costmap เห็นจาก /scan
-     แต่ static map ไม่รู้จัก
+<!-- Identical to room.sdf + 1 new box that is "not in the map" (room.pgm was built from room.sdf
+     before this box was added). Used for testing M8 — avoiding obstacles the global/local costmap sees on /scan
+     but the static map doesn't know about
 
-     box_new วางขวางเส้นตรงจากจุดสปอว์นหุ่น (0,0) ไปทาง +x (เส้นทางที่ NavFn วางแผนตรงๆ
-     ถ้าไม่มีสิ่งกีดขวาง) แต่ห้องกว้างพอให้อ้อมได้ทั้งด้านบน/ล่าง -->
+     box_new blocks the straight line from the robot spawn point (0,0) toward +x (the route NavFn plans directly
+     when there are no obstacles), but the room is wide enough to go around it on either side -->
 <sdf version="1.10">
   <world name="humanoi_room_obstacle">
 
@@ -49,7 +49,7 @@
       </link>
     </model>
 
-    <!-- ผนัง 4 ด้าน : ห้อง 10 (x) x 8 (y) ผนังสูง 1 m หนา 0.15 m -->
+    <!-- 4 walls: room 10 (x) x 8 (y), walls 1 m high, 0.15 m thick -->
     <model name="walls">
       <static>true</static>
       <link name="link">
@@ -91,7 +91,7 @@
       </link>
     </model>
 
-    <!-- ===== กล่องใหม่ (M8) — ไม่มีใน room.pgm ===== -->
+    <!-- ===== New box (M8) — not in room.pgm ===== -->
     <model name="box_new">
       <static>true</static>
       <pose>2.3 0.3 0.4 0 0 0</pose>

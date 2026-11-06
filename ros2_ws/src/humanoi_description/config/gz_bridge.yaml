@@ -1,5 +1,5 @@
-# สะพานแปลงหัวข้อระหว่าง ROS 2 กับ gz-sim (ใช้กับ ros_gz_bridge parameter_bridge)
-# ทิศทาง: ROS_TO_GZ = ROS ส่งให้ gz, GZ_TO_ROS = gz ส่งให้ ROS
+# Topic bridge between ROS 2 and gz-sim (used with ros_gz_bridge parameter_bridge)
+# Direction: ROS_TO_GZ = ROS publishes to gz, GZ_TO_ROS = gz publishes to ROS
 
 - ros_topic_name: "/cmd_vel"
   gz_topic_name: "/cmd_vel"
@@ -7,7 +7,7 @@
   gz_type_name: "gz.msgs.Twist"
   direction: ROS_TO_GZ
 
-# คุมโมเดล "walker" (คนจำลอง) ใน worlds/room_walker.sdf — ไม่มีผลถ้า world ที่โหลดไม่มีโมเดลนี้
+# Drives the "walker" model (simulated person) in worlds/room_walker.sdf — no effect if the loaded world lacks this model
 - ros_topic_name: "/walker/cmd_vel"
   gz_topic_name: "/walker/cmd_vel"
   ros_type_name: "geometry_msgs/msg/Twist"
@@ -44,8 +44,8 @@
   gz_type_name: "gz.msgs.LaserScan"
   direction: GZ_TO_ROS
 
-# กล้อง Astra Pro จำลอง (sensor rgbd_camera ใน humanoi_full.urdf.xacro, <topic>camera</topic>)
-# ชื่อฝั่ง ROS ตรงกับไดรเวอร์จริง ให้ humanoi_vision ใช้กับซิมได้
+# Simulated Astra Pro camera (rgbd_camera sensor in humanoi_full.urdf.xacro, <topic>camera</topic>)
+# ROS-side names match the real driver, so humanoi_vision works with the sim too
 - ros_topic_name: "/camera/color/image_raw"
   gz_topic_name: "/camera/image"
   ros_type_name: "sensor_msgs/msg/Image"

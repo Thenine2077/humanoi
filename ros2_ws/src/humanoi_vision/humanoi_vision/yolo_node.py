@@ -1,31 +1,34 @@
 #!/usr/bin/env python3
-"""YOLO บนการ์ด Hailo-10H ตรวจจับวัตถุจากภาพสีของกล้อง Astra Pro + หาพิกัด 3D จาก depth (รันใน container)
+"""YOLO on the Hailo-10H card: detects objects in the Astra Pro colour image + finds their 3D position from depth (runs in the container)
 
-  # ตัวคิดบนการ์ด Hailo เปิดเองตอนบูต (systemd: scripts/hailo-yolo-server.service) — ใน container สั่งแค่
-  # กล้อง + node นี้ + Foxglove
+  # the inference server on the Hailo card starts on boot (systemd: scripts/hailo-yolo-server.service) — in the container
+  # just run the camera + this node + Foxglove
   ros2 launch humanoi_vision yolo.launch.py
-  ros2 launch humanoi_vision yolo.launch.py classes:=bottle,cup     # เอาเฉพาะบางคลาส
+  ros2 launch humanoi_vision yolo.launch.py classes:=bottle,cup     # only some classes
 
-รับ:  /camera/color/image_raw    (sensor_msgs/Image rgb8 จากไดรเวอร์ astra_camera)
-      /camera/depth/image_raw    (16UC1 หน่วย mm — ต้องเปิด depth_registration ให้ตรงกับภาพสีทีละพิกเซล)
-      /camera/color/camera_info  (ค่าเลนส์ fx fy cx cy ของกล้องสี)
-ส่ง:  /yolo/detections           (vision_msgs/Detection2DArray) กรอบเป็นพิกเซลของภาพกล้อง + ชื่อคลาส + ความมั่นใจ
-      /yolo/detections_3d        (vision_msgs/Detection3DArray) จุดกลางวัตถุเป็นเมตร ในเฟรม camera_color_optical_frame
-      /yolo/markers              (visualization_msgs/MarkerArray) ลูกบอล + ชื่อ ไว้ดูใน 3D panel ของ Foxglove
-      /yolo/image/compressed     (sensor_msgs/CompressedImage JPEG) ภาพที่วาดกรอบ + ระยะ ไว้ดูใน Foxglove
+In:   /camera/color/image_raw    (sensor_msgs/Image rgb8 from the astra_camera driver)
+      /camera/depth/image_raw    (16UC1 in mm — depth_registration must be on so it matches the colour image pixel for pixel)
+      /camera/color/camera_info  (colour camera lens values fx fy cx cy)
+Out:  /yolo/detections           (vision_msgs/Detection2DArray) boxes in camera image pixels + class name + confidence
+      /yolo/detections_3d        (vision_msgs/Detection3DArray) object centre in metres, in camera_color_optical_frame
+      /yolo/markers              (visualization_msgs/MarkerArray) ball + name, for the Foxglove 3D panel
+      /yolo/image/compressed     (sensor_msgs/CompressedImage JPEG) image with boxes + distance drawn, for Foxglove
 
-พิกัด 3D อยู่ในเฟรมของกล้อง (optical): X = ขวา, Y = ลง, Z = พุ่งออกจากเลนส์ — ไม่ขึ้นกับว่าหุ่นติดตั้งท่าไหน
-จะเอาไปสั่งแขนให้แปลงด้วย TF (camera_color_optical_frame -> base_link ของแขน) ซึ่งได้จากการ calibrate
-กล้องกับแขนภายหลัง จุดที่ได้คือ "ผิวหน้าวัตถุที่กล้องเห็น" ไม่ใช่ใจกลางวัตถุ
+3D positions are in the camera (optical) frame: X = right, Y = down, Z = out of the lens — independent of how the robot is mounted
+To command an arm, transform with TF (camera_color_optical_frame -> the arm's base_link), which comes from calibrating
+the camera to the arm later. The point is "the object surface the camera sees", not the object's centre
 
-ของที่ใกล้กว่าระยะต่ำสุดของ depth (~55-60 cm = พื้นที่ที่แขนเอื้อมถึง) depth วัดไม่ได้ -> ใช้ผิวโต๊ะแทน
-(table_mode=auto): หาผิวโต๊ะจาก depth ส่วนที่ไกล แล้วคิดตำแหน่งของที่ตั้งบนโต๊ะจากกรอบ YOLO (ดู table.py)
-จุดที่ได้แบบนี้คือ "ใจกลางของที่ครึ่งความสูง" และมีป้าย [table] ในรายการบนจอ
+Objects closer than the depth minimum range (~55-60 cm = the arm's reach) can't be measured by depth -> use the table
+surface instead (table_mode=auto): find the table surface from the farther depth, then compute the position of objects
+standing on the table from the YOLO box (see table.py)
+Points found this way are "the object's centre at half height" and are tagged [table] in the on-screen list
 
-การ์ด Hailo ต่อกับ HailoRT ที่ลงบน Raspberry Pi OS — container (Ubuntu) ใช้ตรงๆ ไม่ได้ node นี้จึงส่งภาพไปให้
-scripts/hailo_yolo_server.py ผ่าน TCP 127.0.0.1:5555 (container ใช้ network แบบ host) ดูโปรโตคอลในไฟล์นั้น
+The Hailo card works with the HailoRT installed on Raspberry Pi OS — the (Ubuntu) container can't use it directly, so this
+node sends images to scripts/hailo_yolo_server.py over TCP 127.0.0.1:5555 (the container uses host networking); see that
+file for the protocol
 
-หยิบ "ภาพล่าสุด" เสมอ ภาพที่มาระหว่างกำลังคิดถูกทิ้ง กรอบที่ส่งออกจึงไม่ช้ากว่าของจริงแม้คิดไม่ทัน 30 fps
+Always takes "the latest image"; images arriving during inference are dropped, so the published boxes don't lag behind
+reality even when inference can't keep up with 30 fps
 """
 import json
 import socket
@@ -54,33 +57,33 @@ from humanoi_vision.coco import COCO_CLASSES
 class Det:
     name: str
     score: float
-    box: Tuple[float, float, float, float]          # (x1, y1, x2, y2) พิกเซลบนภาพสี
-    xyz: Optional[Tuple[float, float, float]] = None  # เมตร ในเฟรมกล้อง — None = วัดระยะไม่ได้
-    source: str = ""                                  # "depth" = ผิวหน้าที่กล้องเห็น, "table" = ใจกลางจากผิวโต๊ะ
-    size: Optional[Tuple[float, float]] = None        # (กว้าง, สูง) เมตร — มีเฉพาะแบบ table
+    box: Tuple[float, float, float, float]          # (x1, y1, x2, y2) pixels in the colour image
+    xyz: Optional[Tuple[float, float, float]] = None  # metres, camera frame — None = distance not measured
+    source: str = ""                                  # "depth" = surface the camera sees, "table" = centre from the table surface
+    size: Optional[Tuple[float, float]] = None        # (width, height) metres — table mode only
 
 
 def to_rgb(msg):
-    """sensor_msgs/Image -> numpy RGB (ไม่ใช้ cv_bridge — แปลงเองสั้นกว่า)"""
+    """sensor_msgs/Image -> numpy RGB (no cv_bridge — converting here is shorter)"""
     if msg.encoding not in ("rgb8", "bgr8"):
-        raise ValueError(f"ไม่รองรับ encoding {msg.encoding} (รับแค่ rgb8 / bgr8)")
+        raise ValueError(f"Unsupported encoding {msg.encoding} (only rgb8 / bgr8)")
     rows = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
     img = rows[:, :msg.width * 3].reshape(msg.height, msg.width, 3)
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB) if msg.encoding == "bgr8" else img
 
 
 def to_depth_mm(msg):
-    """sensor_msgs/Image 16UC1 -> numpy uint16 หน่วย mm (0 = วัดไม่ได้)"""
+    """sensor_msgs/Image 16UC1 -> numpy uint16 in mm (0 = not measured)"""
     if msg.encoding not in ("16UC1", "mono16"):
-        raise ValueError(f"depth encoding {msg.encoding} ไม่รองรับ (รับแค่ 16UC1 หน่วย mm)")
+        raise ValueError(f"depth encoding {msg.encoding} not supported (only 16UC1 in mm)")
     rows = np.frombuffer(msg.data, dtype=np.uint16).reshape(msg.height, msg.step // 2)
     return rows[:, :msg.width]
 
 
 def depth_in_box(depth, box, core=0.4):
-    """ระยะ (mm) ของวัตถุในกรอบ = ค่ากลาง (median) ของพิกเซลที่วัดได้ในแกนกลางกรอบ — None ถ้าวัดไม่ได้
+    """Distance (mm) of the object in the box = median of the valid pixels in the box core — None if not measurable
 
-    ใช้แค่แกนกลาง 40%: ขอบกรอบมักติดพื้นหลัง/โต๊ะที่อยู่ไกลกว่า ส่วน median ทนต่อจุด depth ที่หลุด
+    Uses only the central 40%: box edges often catch the farther background/table, and the median tolerates depth dropouts
     """
     x1, y1, x2, y2 = box
     mx, my = (x2 - x1) * (1 - core) / 2, (y2 - y1) * (1 - core) / 2
@@ -90,7 +93,7 @@ def depth_in_box(depth, box, core=0.4):
 
 
 class Letterbox:
-    """ย่อภาพให้พอดีกรอบโมเดลโดยคงสัดส่วน แล้วเติมขอบสีเทา (แบบที่ YOLO เทรนมา) + แปลงพิกัดกลับ"""
+    """Scale the image to fit the model input keeping the aspect ratio, pad with grey (as YOLO was trained) + map coordinates back"""
 
     def __init__(self, src_w, src_h, dst_w, dst_h):
         self.scale = min(dst_w / src_w, dst_h / src_h)
@@ -109,7 +112,7 @@ class Letterbox:
         return self.canvas
 
     def to_pixels(self, ymin, xmin, ymax, xmax):
-        """พิกัด 0-1 บนภาพโมเดล -> (x1, y1, x2, y2) พิกเซลบนภาพกล้อง"""
+        """0-1 coordinates on the model image -> (x1, y1, x2, y2) pixels on the camera image"""
         x1 = (xmin * self.dst_w - self.pad_x) / self.scale
         x2 = (xmax * self.dst_w - self.pad_x) / self.scale
         y1 = (ymin * self.dst_h - self.pad_y) / self.scale
@@ -119,21 +122,21 @@ class Letterbox:
 
 
 class HailoClient:
-    """ต่อ scripts/hailo_yolo_server.py — ส่งภาพที่ letterbox แล้ว รับรายการกรอบกลับ"""
+    """Connects to scripts/hailo_yolo_server.py — sends letterboxed images, gets a list of boxes back"""
 
     def __init__(self, host, port):
         self.sock = socket.create_connection((host, port), timeout=5.0)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.reader = self.sock.makefile("rb")
-        # server เปิดการ์ด + โหลดโมเดลก่อนตอบ (ไม่กี่วินาที) — รอนานกว่ารอบปกติ
+        # the server opens the card + loads the model before replying (a few seconds) — wait longer than a normal cycle
         self.sock.settimeout(20.0)
         line = self.reader.readline()
         self.sock.settimeout(5.0)
         if not line:
             self.close()
-            raise ConnectionError("server ตัดการเชื่อมต่อก่อนตอบ")
+            raise ConnectionError("server closed the connection before replying")
         hello = json.loads(line)
-        if "error" in hello:  # เช่น โปรแกรม Hailo อื่นถือการ์ดอยู่
+        if "error" in hello:  # e.g. another Hailo program holds the card
             self.close()
             raise ConnectionError(hello["error"])
         self.h, self.w, _ = hello["input"]
@@ -144,7 +147,7 @@ class HailoClient:
         self.sock.sendall(memoryview(np.ascontiguousarray(rgb)).cast("B"))
         line = self.reader.readline()
         if not line:
-            raise ConnectionError("hailo_yolo_server ปิดการเชื่อมต่อ")
+            raise ConnectionError("hailo_yolo_server closed the connection")
         return json.loads(line)
 
     def close(self):
@@ -164,16 +167,17 @@ class YoloNode(Node):
         self.declare_parameter("depth_topic", "/camera/depth/image_raw")
         self.declare_parameter("camera_info_topic", "/camera/color/camera_info")
         self.declare_parameter("conf", 0.4)
-        # คั่นด้วยจุลภาค เช่น "bottle,cup" — ว่าง = ทุกคลาส
+        # comma-separated, e.g. "bottle,cup" — empty = all classes
         self.declare_parameter("classes", "")
         self.declare_parameter("jpeg_quality", 80)
-        # true = เปิดหน้าต่างภาพ + รายการที่เจอบนจอ Pi (ต้องมี DISPLAY + XAUTHORITY — ใช้ scripts/yolo_view.sh)
+        # true = open an image window + detection list on the Pi screen (needs DISPLAY + XAUTHORITY — use scripts/yolo_view.sh)
         self.declare_parameter("show", False)
-        # เมตร บวกเข้ากับระยะจาก depth: Astra Pro อ่านสั้นกว่าระยะจากจุดศูนย์เลนส์สี ~3 cm คงที่
-        # (วัด 15 ต.ค.: PnP ตารางหมากรุก vs depth ต่าง 3.1-4.2 cm, ตลับเมตรถึงขวด 3 จุดตรงภายใน 1 cm เมื่อบวก 3.2 cm)
+        # metres added to the depth distance: the Astra Pro reads a constant ~3 cm short of the distance from the colour lens centre
+        # (measured 15 Oct: checkerboard PnP vs depth differ by 3.1-4.2 cm; tape measure to a bottle at 3 spots agrees within 1 cm with +3.2 cm)
         self.declare_parameter("depth_offset", 0.0)
-        # ของที่ depth วัดไม่ได้ (ใกล้เกิน) คิดจากผิวโต๊ะแทน: auto = เฉพาะตอน depth วัดไม่ได้, always = ทุกชิ้น
-        # (ไว้เทียบกับ depth), off = ไม่ใช้ · หาผิวโต๊ะใหม่ทุก table_update วินาที (หุ่นย้ายไปโต๊ะอื่นได้)
+        # objects depth can't measure (too close) are computed from the table surface: auto = only when depth fails,
+        # always = every object (to compare with depth), off = not used · table surface re-found every table_update s
+        # (the robot may move to another table)
         self.declare_parameter("table_mode", "auto")
         self.declare_parameter("table_update", 2.0)
 
@@ -185,11 +189,11 @@ class YoloNode(Node):
         self.depth_offset = float(self._param("depth_offset"))
         self.table_mode = str(self._param("table_mode"))
         if self.table_mode not in ("auto", "always", "off"):
-            raise ValueError(f"table_mode ต้องเป็น auto / always / off (ได้ {self.table_mode})")
+            raise ValueError(f"table_mode must be auto / always / off (got {self.table_mode})")
         self.table_update = float(self._param("table_update"))
-        self._table = None       # (n, d, สัดส่วน) ผิวโต๊ะในเฟรมกล้อง: n·X = d
+        self._table = None       # (n, d, fraction) table surface in the camera frame: n·X = d
         self._table_t = 0.0
-        self._grid = None        # (u, v, รังสี) ของพิกเซลที่สุ่มมาหาผิวโต๊ะ — คิดครั้งเดียวต่อขนาดภาพ
+        self._grid = None        # (u, v, rays) of the pixels sampled to find the table — computed once per image size
         self.class_ids = self._class_ids(str(self._param("classes")))
         image_topic = str(self._param("image_topic"))
 
@@ -200,11 +204,11 @@ class YoloNode(Node):
 
         self._lock = threading.Lock()
         self._latest = None
-        self._depth = None       # ภาพ depth ล่าสุด (sensor_msgs/Image)
-        self._K = None           # (fx, fy, cx, cy) จาก camera_info
-        self._Kmat = None        # เมทริกซ์ 3x3 + ค่าความโค้งเลนส์ (None = ไม่มี) ไว้แก้ความโค้งก่อนคำนวณ X/Y
+        self._depth = None       # latest depth image (sensor_msgs/Image)
+        self._K = None           # (fx, fy, cx, cy) from camera_info
+        self._Kmat = None        # 3x3 matrix + lens distortion (None = none), to undistort before computing X/Y
         self._D = None
-        self._warned = set()     # เตือนเรื่องเดิมครั้งเดียว
+        self._warned = set()     # warn about the same thing only once
         self._new = threading.Event()
         self._running = True
         self.create_subscription(Image, image_topic, self._on_image, qos_profile_sensor_data)
@@ -214,9 +218,9 @@ class YoloNode(Node):
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
         self.get_logger().info(
-            f"รอภาพจาก {image_topic} · Hailo ที่ {self.host}:{self.port} · conf={self.conf} "
+            f"Waiting for images on {image_topic} · Hailo at {self.host}:{self.port} · conf={self.conf} "
             f"depth_offset={100 * self.depth_offset:+.1f} cm "
-            f"classes={self._param('classes') or 'ทั้งหมด'}")
+            f"classes={self._param('classes') or 'all'}")
 
     def _param(self, name):
         return self.get_parameter(name).value
@@ -232,7 +236,7 @@ class YoloNode(Node):
             return None
         unknown = [c for c in wanted if c not in COCO_CLASSES]
         if unknown:
-            raise ValueError(f"ไม่รู้จักคลาส {unknown} — ที่มี: {', '.join(COCO_CLASSES)}")
+            raise ValueError(f"Unknown class {unknown} — available: {', '.join(COCO_CLASSES)}")
         return {COCO_CLASSES.index(c) for c in wanted}
 
     def _on_image(self, msg):
@@ -247,34 +251,34 @@ class YoloNode(Node):
     def _on_info(self, msg):
         fx, fy, cx, cy = msg.k[0], msg.k[4], msg.k[2], msg.k[5]
         if not all(np.isfinite([fx, fy, cx, cy])) or fx <= 0 or fy <= 0:
-            self._warn_once("bad_info", f"camera_info ใช้ไม่ได้ (fx={fx}) — ยังหาพิกัด 3D ไม่ได้")
+            self._warn_once("bad_info", f"camera_info unusable (fx={fx}) — no 3D positions yet")
             return
         dist = np.array(msg.d, np.float64)
         if self._K is None:
             self.get_logger().info(
-                f"ค่าเลนส์กล้องสี fx={fx:.1f} fy={fy:.1f} cx={cx:.1f} cy={cy:.1f} "
-                f"distortion={'มี' if dist.size and np.any(dist) else 'ไม่มี'}"
-                + (" (ค่ากลางของไดรเวอร์ — ยังไม่ได้ calibrate)" if abs(fx - 570.3422) < 0.01 else ""))
+                f"Colour camera lens fx={fx:.1f} fy={fy:.1f} cx={cx:.1f} cy={cy:.1f} "
+                f"distortion={'yes' if dist.size and np.any(dist) else 'no'}"
+                + (" (driver default — not calibrated yet)" if abs(fx - 570.3422) < 0.01 else ""))
         self._K = (fx, fy, cx, cy)
         self._Kmat = np.array(msg.k, np.float64).reshape(3, 3)
         self._D = dist if dist.size and np.any(dist) else None
 
     def _connect(self):
-        """ต่อ server จนกว่าจะได้ (หรือ node ถูกปิด) — เตือนเมื่อสาเหตุเปลี่ยน ไม่เตือนซ้ำทุกรอบ
+        """Connect to the server until it works (or the node is shut down) — warn when the reason changes, not on every retry
 
-        ลองใหม่ห่างขึ้นเรื่อยๆ 2 -> 10 วินาที: ถ้าโปรแกรม Hailo อื่นถือการ์ดอยู่นานๆ จะได้ไม่ไปกวนถี่เกิน
+        The retry interval grows 2 -> 10 s, so a Hailo program holding the card for a long time isn't pestered too often
         """
         last_reason, delay = None, 2.0
         while self._running:
             try:
                 client = HailoClient(self.host, self.port)
-                self.get_logger().info(f"ต่อ Hailo แล้ว: {client.hef} (input {client.w}x{client.h})")
+                self.get_logger().info(f"Connected to Hailo: {client.hef} (input {client.w}x{client.h})")
                 return client
             except (OSError, ValueError) as e:
                 if str(e) != last_reason:
                     self.get_logger().warning(
-                        f"ใช้ Hailo ไม่ได้: {e} — เช็กบน Pi (นอก container): systemctl status hailo-yolo-server "
-                        "· จะลองใหม่เรื่อยๆ")
+                        f"Can't use Hailo: {e} — check on the Pi (outside the container): systemctl status hailo-yolo-server "
+                        "· will keep retrying")
                     last_reason = str(e)
                 time.sleep(delay)
                 delay = min(delay * 2, 10.0)
@@ -309,7 +313,7 @@ class YoloNode(Node):
             try:
                 reply = client.infer(box.apply(rgb))
             except (OSError, ConnectionError, ValueError) as e:
-                self.get_logger().warning(f"Hailo หลุด ({e}) — ต่อใหม่")
+                self.get_logger().warning(f"Hailo disconnected ({e}) — reconnecting")
                 client.close()
                 client = None
                 continue
@@ -332,10 +336,10 @@ class YoloNode(Node):
                         ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
                         if ok:
                             self.img_pub.publish(CompressedImage(header=msg.header, format="jpeg", data=jpg.tobytes()))
-                    if self.show:  # คำสั่งหน้าต่างทุกตัวอยู่ใน thread นี้ (Qt)
+                    if self.show:  # all window calls stay in this thread (Qt)
                         cv2.imshow("YOLO (Ctrl+C in terminal to quit)", cv2.resize(img, (960, 720)))
                         cv2.waitKey(1)
-            except Exception:  # Ctrl+C ปิด context ก่อน stop() ถูกเรียก — publish ระหว่างนั้นจะ error
+            except Exception:  # Ctrl+C closes the context before stop() is called — publishing in between raises
                 if self._running:
                     raise
                 break
@@ -344,7 +348,7 @@ class YoloNode(Node):
             if now - t0 >= 5.0:
                 found = ", ".join(self._describe(d) for d in dets) or "-"
                 self.get_logger().info(
-                    f"YOLO {n / (now - t0):.1f} fps (Hailo {hailo_ms / n:.0f} ms/ภาพ) เจอ: {found}")
+                    f"YOLO {n / (now - t0):.1f} fps (Hailo {hailo_ms / n:.0f} ms/image) found: {found}")
                 n, hailo_ms, t0 = 0, 0.0, now
         if client is not None:
             client.close()
@@ -352,7 +356,7 @@ class YoloNode(Node):
             cv2.destroyAllWindows()
 
     def _detections(self, raw, box):
-        """[[class_id, score, ymin, xmin, ymax, xmax], ...] -> [Det] เรียงจากมั่นใจมากไปน้อย"""
+        """[[class_id, score, ymin, xmin, ymax, xmax], ...] -> [Det] sorted by confidence, highest first"""
         out = []
         for cls, score, ymin, xmin, ymax, xmax in raw:
             if score < self.conf or (self.class_ids is not None and cls not in self.class_ids):
@@ -363,17 +367,17 @@ class YoloNode(Node):
         return out
 
     def _add_3d(self, dets, color_msg, depth_msg):
-        """เติม Det.xyz จาก depth ที่ตรงกับภาพสี: X = (u-cx)Z/fx, Y = (v-cy)Z/fy, Z = ระยะ"""
+        """Fill Det.xyz from the depth registered to the colour image: X = (u-cx)Z/fx, Y = (v-cy)Z/fy, Z = distance"""
         if not dets or self._K is None or depth_msg is None:
             return
-        # depth ต้องอยู่เฟรมเดียวกับภาพสี (depth_registration) ไม่งั้นพิกเซล (u,v) ของ YOLO ชี้ผิดจุด
+        # depth must be in the same frame as the colour image (depth_registration), otherwise YOLO's (u,v) pixel points at the wrong spot
         if (depth_msg.header.frame_id != color_msg.header.frame_id
                 or (depth_msg.width, depth_msg.height) != (color_msg.width, color_msg.height)):
             self._warn_once(
                 "not_registered",
-                f"depth ({depth_msg.header.frame_id} {depth_msg.width}x{depth_msg.height}) ไม่ตรงกับภาพสี "
-                f"({color_msg.header.frame_id} {color_msg.width}x{color_msg.height}) — เปิดกล้องด้วย "
-                "depth_registration:=true (ค่าเริ่มต้นของ camera.launch.py) · ยังไม่ส่งพิกัด 3D")
+                f"depth ({depth_msg.header.frame_id} {depth_msg.width}x{depth_msg.height}) doesn't match the colour image "
+                f"({color_msg.header.frame_id} {color_msg.width}x{color_msg.height}) — start the camera with "
+                "depth_registration:=true (camera.launch.py default) · no 3D positions published for now")
             return
         try:
             depth = to_depth_mm(depth_msg)
@@ -397,7 +401,7 @@ class YoloNode(Node):
             z = mm / 1000.0 + self.depth_offset
             u, v = (d.box[0] + d.box[2]) / 2, (d.box[1] + d.box[3]) / 2
             if self._D is not None:
-                # depth อ่านที่พิกเซลเดิม (จัดตรงกับภาพสีที่ยังโค้งอยู่) แต่ทิศของรังสีต้องคิดจากจุดที่แก้ความโค้งแล้ว
+                # depth is read at the original pixel (registered to the still-distorted colour image), but the ray direction must come from the undistorted point
                 u, v = cv2.undistortPoints(np.array([[[u, v]]], np.float64), self._Kmat, self._D,
                                            P=self._Kmat)[0, 0]
             d.xyz = ((u - cx) * z / fx, (v - cy) * z / fy, z)
@@ -406,7 +410,7 @@ class YoloNode(Node):
         return self._D if self._D is not None else np.zeros(5)
 
     def _update_table(self, depth, dets, step=8):
-        """หาผิวโต๊ะจาก depth (ตัดพิกเซลในกรอบของที่เจอออก) — บอกใน log ตอนเจอครั้งแรกหรือเปลี่ยนเกิน 1 cm"""
+        """Find the table surface from depth (pixels inside detected boxes excluded) — logged when first found or when it changes by over 1 cm"""
         self._table_t = time.monotonic()
         h, w = depth.shape
         if self._grid is None or self._grid[0] != (w, h):
@@ -422,13 +426,13 @@ class YoloNode(Node):
         plane = table.fit_table(r[ok] * (z[ok] + self.depth_offset)[:, None])
         if plane is None:
             if self._table is None:
-                self._warn_once("no_table", "ยังหาผิวโต๊ะไม่เจอ (ต้องเห็นโต๊ะส่วนที่ห่างเกิน ~60 cm) — "
-                                "ของที่ใกล้กว่านั้นจะยังไม่มีพิกัด 3D")
+                self._warn_once("no_table", "Table surface not found yet (the camera must see table area beyond ~60 cm) — "
+                                "closer objects won't have 3D positions yet")
             return
         if self._table is None or abs(plane[1] - self._table[1]) > 0.01:
             self.get_logger().info(
-                f"ผิวโต๊ะ: กล้องสูงจากโต๊ะ {100 * -plane[1]:.1f} cm ก้ม {np.degrees(np.arcsin(abs(plane[0][2]))):.0f}° "
-                f"(จุดบนโต๊ะ {100 * plane[2]:.0f}%)")
+                f"Table surface: camera {100 * -plane[1]:.1f} cm above the table, tilted down {np.degrees(np.arcsin(abs(plane[0][2]))):.0f}° "
+                f"({100 * plane[2]:.0f}% of points on the table)")
         self._table = plane
 
     @staticmethod
@@ -466,10 +470,10 @@ class YoloNode(Node):
             det = Detection3D(header=header)
             det.bbox.center.position.x, det.bbox.center.position.y, det.bbox.center.position.z = d.xyz
             det.bbox.center.orientation.w = 1.0
-            if d.size is not None:  # แบบ table: กว้าง (เส้นผ่านศูนย์กลาง) x สูง จากทรงกระบอกที่ฟิตได้
+            if d.size is not None:  # table mode: width (diameter) x height of the fitted cylinder
                 det.bbox.size.x = det.bbox.size.z = d.size[0]
                 det.bbox.size.y = d.size[1]
-            else:  # กว้าง/สูงโดยประมาณจากกรอบในภาพ ณ ระยะนั้น — ความลึกของวัตถุกล้องมองไม่เห็น ใส่ 0
+            else:  # approximate width/height from the image box at that distance — the camera can't see the object's depth, so 0
                 det.bbox.size.x = (x2 - x1) * d.xyz[2] / fx
                 det.bbox.size.y = (y2 - y1) * d.xyz[2] / fy
             hyp = ObjectHypothesisWithPose()
@@ -491,7 +495,7 @@ class YoloNode(Node):
             ball.color = ColorRGBA(r=0.0, g=0.85, b=0.0, a=1.0)
             label = Marker(header=header, ns="yolo", id=2 * i + 1, type=Marker.TEXT_VIEW_FACING,
                            action=Marker.ADD)
-            label.pose.position.x, label.pose.position.y, label.pose.position.z = x, y - 0.06, z  # -Y = ขึ้น
+            label.pose.position.x, label.pose.position.y, label.pose.position.z = x, y - 0.06, z  # -Y = up
             label.pose.orientation.w = 1.0
             label.scale.z = 0.05
             label.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
@@ -500,20 +504,20 @@ class YoloNode(Node):
         return out
 
     def _draw(self, rgb, dets, fps):
-        """ภาพพร้อมกรอบ + รายการที่เจอ (มุมซ้ายบน) — ใช้ทั้ง /yolo/image/compressed และหน้าต่างบนจอ"""
+        """Image with boxes + detection list (top left) — used for both /yolo/image/compressed and the on-screen window"""
         img = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         for d in dets:
             x1, y1, x2, y2 = d.box
             p1, p2 = (int(x1), int(y1)), (int(x2), int(y2))
             cv2.rectangle(img, p1, p2, (0, 220, 0), 2)
-            # ระยะเส้นตรงจากกล้อง (เทียบกับตลับเมตรได้ตรงๆ) — Z คือระยะตามแนวที่กล้องชี้ ซึ่งสั้นกว่าเมื่อของไม่อยู่กลางภาพ
+            # straight-line distance from the camera (directly comparable with a tape measure) — Z is the distance along the camera axis, shorter when the object is off-centre
             label = f"{d.name} {d.score:.2f}" + (f" {np.linalg.norm(d.xyz):.2f}m" if d.xyz else "")
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
             ty = max(p1[1], th + 6)
             cv2.rectangle(img, (p1[0], ty - th - 6), (p1[0] + tw + 4, ty), (0, 220, 0), -1)
             cv2.putText(img, label, (p1[0] + 2, ty - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         (0, 0, 0), 1, cv2.LINE_AA)
-        # รายการ: ชื่อ ความมั่นใจ และพิกัดในเฟรมกล้อง (X ขวา, Y ลง, Z ไปข้างหน้า) — พื้นทึบให้อ่านออก (OpenCV 5)
+        # list: name, confidence and position in the camera frame (X right, Y down, Z forward) — solid background for readability (OpenCV 5)
         lines = [f"{len(dets)} found  {fps:.0f} fps  conf>={self.conf:.2f}"]
         for d in dets[:8]:
             lines.append(f"{d.name} {d.score:.2f}" + (
@@ -536,7 +540,7 @@ def main():
     rclpy.init()
     try:
         node = YoloNode()
-    except ValueError as e:  # ชื่อคลาสผิด
+    except ValueError as e:  # wrong class name
         rclpy.logging.get_logger("yolo_node").fatal(str(e))
         rclpy.shutdown()
         raise SystemExit(1)

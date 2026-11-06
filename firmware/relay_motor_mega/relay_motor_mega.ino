@@ -1,56 +1,56 @@
 /*
  * relay_motor_mega.ino
- * Arduino MEGA 2560 - รับคำสั่งจาก ROS 2 ผ่าน USB Serial เพื่อกลับทาง DC motor 1 ตัว
- * ด้วย relay 2 ตัว (H-bridge) ความเร็วตั้งด้วยลูกบิดของโมดูล PWM แยกต่างหาก
+ * Arduino MEGA 2560 - takes commands from ROS 2 over USB Serial to reverse 1 DC motor
+ * with 2 relays (H-bridge); speed is set with the knob of a separate PWM module
  *
- * โซ่การต่อ (ทดสอบ M3):
- *   ROS 2 (โหนด relay_bridge) --USB--> MEGA --2 ขา--> โมดูล relay --> โมดูล PWM governor --> DC motor
+ * Signal chain (M3 test):
+ *   ROS 2 (relay_bridge node) --USB--> MEGA --2 pins--> relay module --> PWM governor module --> DC motor
  *
- *   pin 2  = Relay เดินหน้า (RELAY_FWD)
- *   pin 3  = Relay ถอยหลัง (RELAY_REV)
- *   pin 13 = LED บนบอร์ด : กะพริบช้า = STOP/พร้อม, ติดค้าง = กำลังหมุน
- *            (ใช้ดู pipeline ROS->Serial ได้ก่อน โดยยังไม่ต้องต่อ relay จริง)
+ *   pin 2  = forward relay (RELAY_FWD)
+ *   pin 3  = reverse relay (RELAY_REV)
+ *   pin 13 = on-board LED : slow blink = STOP/ready, solid = running
+ *            (lets you check the ROS->Serial pipeline before wiring real relays)
  *
- * การต่อ relay เป็น H-bridge (ต่อ 1 ตัวต่อ 1 relay SPDT):
- *   COM -> ขั้วมอเตอร์
- *   NO  -> ไฟ + ที่ออกจากโมดูล PWM
- *   NC  -> ไฟ - ที่ออกจากโมดูล PWM
- *   FWD ON  + REV OFF -> มอเตอร์ +/-  = เดินหน้า
- *   FWD OFF + REV ON  -> มอเตอร์ -/+  = ถอยหลัง
- *   ทั้งคู่ OFF        -> ทั้งสองขั้วอยู่ฝั่งเดียวกัน = หยุด (มอเตอร์ไม่ถูกจ่ายไฟ)
+ * Relays wired as an H-bridge (each one an SPDT relay):
+ *   COM -> motor terminal
+ *   NO  -> + output of the PWM module
+ *   NC  -> - output of the PWM module
+ *   FWD ON  + REV OFF -> motor +/-  = forward
+ *   FWD OFF + REV ON  -> motor -/+  = reverse
+ *   both OFF          -> both terminals on the same side = stop (motor unpowered)
  *
- * โปรโตคอล serial (บรรทัดละคำสั่ง จบด้วย \n, 115200 baud):
- *   PC -> MEGA :  F = เดินหน้า, B = ถอยหลัง, S = หยุด, P = ping
+ * Serial protocol (one command per line, ending in \n, 115200 baud):
+ *   PC -> MEGA :  F = forward, B = reverse, S = stop, P = ping
  *   MEGA -> PC :  "READY relay_motor_mega"
- *                 "STATE:FWD" / "STATE:REV" / "STATE:STOP"   (ส่งเมื่อสถานะเปลี่ยน)
- *                 "WARN:timeout -> STOP"                     (watchdog ตัด)
- *                 "OK"                                       (ตอบ ping)
+ *                 "STATE:FWD" / "STATE:REV" / "STATE:STOP"   (sent when the state changes)
+ *                 "WARN:timeout -> STOP"                     (watchdog cut)
+ *                 "OK"                                       (ping reply)
  *
- * ความปลอดภัยที่ใส่ไว้:
- *   1) Watchdog  - ไม่ได้รับคำสั่งเกิน CMD_TIMEOUT ms -> หยุดเอง (สาย USB หลุด / ROS ตาย)
- *   2) Dead time - ต้องหยุดค้าง REVERSE_DELAY ms ก่อนจึงกลับทางได้
- *                  กันกระแสกระชากและหน้าสัมผัส relay อาร์คจาก back-EMF
- *   3) ปิด relay ทั้งคู่ใน setup() ก่อนเสมอ
+ * Safety features:
+ *   1) Watchdog  - no command for longer than CMD_TIMEOUT ms -> stops on its own (USB unplugged / ROS dead)
+ *   2) Dead time - must stay stopped for REVERSE_DELAY ms before reversing
+ *                  prevents current surges and relay contact arcing from back-EMF
+ *   3) both relays are always switched off first in setup()
  */
 
-// ---------------- ค่าคงที่ที่อาจต้องปรับ ----------------
+// ---------------- constants you may need to tune ----------------
 const uint8_t RELAY_FWD = 2;
 const uint8_t RELAY_REV = 3;
 const uint8_t LED_PIN   = 13;
 
-// โมดูล relay ส่วนใหญ่เป็น Active LOW (ขา LOW = relay ทำงาน)
-// ตอนทดสอบด้วย LED เปล่าให้ตั้ง false ก่อน แล้วค่อยเปลี่ยนเป็น true เมื่อต่อ relay จริง
+// Most relay modules are active LOW (pin LOW = relay on)
+// When testing with bare LEDs set false first, then change to true once the real relays are connected
 const bool RELAY_ACTIVE_LOW = true;
 
-const unsigned long CMD_TIMEOUT   = 500;   // ไม่มีคำสั่งเกินนี้ (ms) = หยุด
-const unsigned long REVERSE_DELAY = 500;   // หยุดค้างก่อนกลับทาง (ms)
-const unsigned long BLINK_MS      = 500;   // คาบกะพริบ LED ตอน STOP
+const unsigned long CMD_TIMEOUT   = 500;   // no command for longer than this (ms) = stop
+const unsigned long REVERSE_DELAY = 500;   // stop time before reversing (ms)
+const unsigned long BLINK_MS      = 500;   // LED blink period while STOPPED
 // ------------------------------------------------------
 
 enum Dir : uint8_t { D_STOP = 0, D_FWD = 1, D_REV = 2 };
 
-Dir current = D_STOP;      // สถานะจริงของ relay ตอนนี้
-Dir target  = D_STOP;      // สถานะที่อยากให้เป็น
+Dir current = D_STOP;      // actual relay state right now
+Dir target  = D_STOP;      // desired state
 
 unsigned long lastCmdTime = 0;
 unsigned long stopStart   = 0;
@@ -118,7 +118,7 @@ void setup() {
   pinMode(RELAY_FWD, OUTPUT);
   pinMode(RELAY_REV, OUTPUT);
   pinMode(LED_PIN, OUTPUT);
-  allOff();                        // ปิดทั้งคู่ก่อนเสมอ
+  allOff();                        // always turn both off first
 
   Serial.begin(115200);
   while (!Serial) { ; }
@@ -130,7 +130,7 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
-  // ---------- อ่านคำสั่งจาก Serial ----------
+  // ---------- read commands from Serial ----------
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') {
@@ -148,7 +148,7 @@ void loop() {
 
   // ---------- State machine + dead time ----------
   if (waitingDeadTime) {
-    if (target == D_STOP) {                  // สั่งหยุดระหว่างรอ -> จบเลย
+    if (target == D_STOP) {                  // stop requested while waiting -> done
       waitingDeadTime = false;
     } else if (now - stopStart >= REVERSE_DELAY) {
       waitingDeadTime = false;
@@ -157,12 +157,12 @@ void loop() {
   }
   else if (target != current) {
     if (current == D_STOP) {
-      applyDir(target);                      // จากหยุด -> ออกตัวได้ทันที
+      applyDir(target);                      // from stopped -> can start right away
     } else {
-      applyDir(D_STOP);                      // หมุนอยู่ -> หยุดก่อน
+      applyDir(D_STOP);                      // running -> stop first
       if (target != D_STOP) {
         stopStart = now;
-        waitingDeadTime = true;              // แล้วรอ REVERSE_DELAY จึงกลับทาง
+        waitingDeadTime = true;              // then wait REVERSE_DELAY before reversing
       }
     }
   }

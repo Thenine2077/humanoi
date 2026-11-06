@@ -1,10 +1,10 @@
 <?xml version="1.0"?>
-<!-- เหมือน room.sdf ทุกอย่าง (สิ่งกีดขวางเดิมตรงกับ maps/room.pgm ทุกจุด — ไม่ต้อง SLAM ใหม่)
-     + โมเดล "walker" (ทรงกระบอกแทนคน) 1 ตัว คุมความเร็วผ่าน /walker/cmd_vel (เหมือนหุ่นคุมผ่าน /cmd_vel)
-     ใช้จำลองสถานการณ์ "goal คงที่ แล้วมีคนเดินตัดผ่านเส้นทางกลางอากาศ" (M8 ส่วนเสริม — dynamic obstacle)
+<!-- Identical to room.sdf (existing obstacles match maps/room.pgm exactly — no new SLAM run needed)
+     + 1 "walker" model (a cylinder standing in for a person) whose velocity is set via /walker/cmd_vel (like the robot via /cmd_vel)
+     Simulates "fixed goal, then a person walks across the route mid-run" (M8 extra — dynamic obstacle)
 
-     walker เริ่มอยู่ฝั่งใต้ (y=-2.5) ไม่ขวางทางตอนแรก แล้วค่อยสั่งให้เดินขึ้นเหนือ (+y) ตัดผ่าน
-     เส้นทาง (0,0)->(4,0) ตอนหุ่นกำลังวิ่งอยู่ — ดูขั้นตอนสั่งใน docs/RUN.md -->
+     The walker starts on the south side (y=-2.5), out of the way at first, then is told to walk north (+y) across
+     the route (0,0)->(4,0) while the robot is moving — see docs/RUN.md for the commands -->
 <sdf version="1.10">
   <world name="humanoi_room_walker">
 
@@ -49,7 +49,7 @@
       </link>
     </model>
 
-    <!-- ผนัง 4 ด้าน : ห้อง 10 (x) x 8 (y) ผนังสูง 1 m หนา 0.15 m -->
+    <!-- 4 walls: room 10 (x) x 8 (y), walls 1 m high, 0.15 m thick -->
     <model name="walls">
       <static>true</static>
       <link name="link">
@@ -91,14 +91,14 @@
       </link>
     </model>
 
-    <!-- ===== walker (M8 เสริม) — "คน" ทรงกระบอก คุมความเร็วเองผ่าน /walker/cmd_vel
-         เริ่มที่ (2.0, -2.5) ยืนนิ่ง ไม่ขวางทาง จนกว่าจะสั่งให้เดิน (ดู docs/RUN.md) ===== -->
+    <!-- ===== walker (M8 extra) — cylindrical "person", velocity set via /walker/cmd_vel
+         starts at (2.0, -2.5), standing still out of the way until told to walk (see docs/RUN.md) ===== -->
     <model name="walker">
       <static>false</static>
       <pose>2.0 -2.5 0.85 0 0 0</pose>
       <link name="link">
-        <!-- kinematic = เคลื่อนที่ตามคำสั่งความเร็วตรงๆ ไม่โดนแรงโน้มถ่วง/แรงกระแทกจากพื้น
-             (ทรงสูงบางแบบนี้ ถ้าเป็น dynamic เต็มรูปแบบ พอสั่งหยุดกะทันหันจะล้มคว่ำ) -->
+        <!-- kinematic = moves exactly as commanded, unaffected by gravity/contact forces from the ground
+             (a tall, thin shape like this would topple over on a sudden stop if fully dynamic) -->
         <kinematic>true</kinematic>
         <inertial>
           <mass>70.0</mass>

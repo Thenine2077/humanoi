@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""ขับเปิดลูป (open-loop) เป็นสี่เหลี่ยมด้วยการเลื่อนตัว (mecanum, หัวไม่หมุน)
-ใช้ทดสอบ M2 — วัด drift ของ /odom เทียบจุดเริ่ม
+"""Open-loop drive in a square by strafing (mecanum, heading stays fixed)
+Used for the M2 test — measures /odom drift against the start point
 
   ros2 run humanoi_teleop square_drive --ros-args -p use_sim_time:=true
   ros2 run humanoi_teleop square_drive --ros-args -p use_sim_time:=true -p side:=2.0 -p speed:=0.3
 
-ลำดับ: หน้า -> ขวา -> หลัง -> ซ้าย  (แต่ละด้าน = side เมตร ที่ speed m/s)
-จบแล้วพิมพ์ตำแหน่ง /odom ตอนเริ่ม/ตอนจบ + ระยะคลาดเคลื่อน
+Order: forward -> right -> back -> left  (each side = side metres at speed m/s)
+When done, prints the /odom position at start/end + the error distance
 
-พารามิเตอร์
-  side   (float) 2.0   ความยาวด้าน (m)
-  speed  (float) 0.3   ความเร็วเลื่อนตัว (m/s)
-  settle (float) 1.0   หยุดพักระหว่างด้าน (s)
+Parameters
+  side   (float) 2.0   side length (m)
+  speed  (float) 0.3   strafe speed (m/s)
+  settle (float) 1.0   pause between sides (s)
 
-** ต้องตั้ง use_sim_time:=true ** ไม่งั้นจับเวลาผิดเพราะ sim ไม่ได้รันเรียลไทม์
+** Must set use_sim_time:=true ** otherwise timing is wrong because the sim doesn't run in real time
 """
 import math
 
@@ -35,7 +35,7 @@ class SquareDrive(Node):
         settle = float(self.get_parameter("settle").value)
         leg = self.side / spd
 
-        # (duration, vx, vy)  — หน้า, ขวา, หลัง, ซ้าย
+        # (duration, vx, vy)  — forward, right, back, left
         self.plan = [
             (leg, spd, 0.0), (settle, 0.0, 0.0),
             (leg, 0.0, -spd), (settle, 0.0, 0.0),
@@ -46,8 +46,8 @@ class SquareDrive(Node):
 
         if not self.get_parameter("use_sim_time").value:
             self.get_logger().warn(
-                "use_sim_time = false — ถ้า sim ไม่ได้รันเรียลไทม์ ระยะจะเพี้ยน "
-                "ให้เพิ่ม  --ros-args -p use_sim_time:=true"
+                "use_sim_time = false — if the sim isn't running in real time, distances will be off; "
+                "add  --ros-args -p use_sim_time:=true"
             )
 
         self.pub = self.create_publisher(Twist, "cmd_vel", 10)
@@ -59,7 +59,7 @@ class SquareDrive(Node):
         self.done = False
         self.timer = self.create_timer(0.02, self._tick)
         self.get_logger().info(
-            f"ขับสี่เหลี่ยม side={self.side} m speed={spd} m/s รวม ~{self.total:.1f}s (เวลา sim)"
+            f"driving a square side={self.side} m speed={spd} m/s total ~{self.total:.1f}s (sim time)"
         )
 
     def _on_odom(self, msg: Odometry):
@@ -78,11 +78,11 @@ class SquareDrive(Node):
 
         if self.t0 is None:
             if self.odom is None:
-                return  # รอ /odom ตัวแรก
+                return  # wait for the first /odom
             self.t0 = self._now()
             self.start_pose = self.odom
             sx, sy = self._xy(self.start_pose)
-            self.get_logger().info(f"จุดเริ่ม odom = ({sx:.3f}, {sy:.3f})")
+            self.get_logger().info(f"start odom = ({sx:.3f}, {sy:.3f})")
 
         el = self._now() - self.t0
         if el >= self.total:
@@ -110,12 +110,12 @@ class SquareDrive(Node):
         perim = 4 * self.side
         line = "=" * 46
         self.get_logger().info(line)
-        self.get_logger().info(f"เริ่ม odom : ({sx:.3f}, {sy:.3f})")
-        self.get_logger().info(f"จบ   odom : ({ex:.3f}, {ey:.3f})")
+        self.get_logger().info(f"start odom : ({sx:.3f}, {sy:.3f})")
+        self.get_logger().info(f"end   odom : ({ex:.3f}, {ey:.3f})")
         self.get_logger().info(
-            f"คลาดเคลื่อน : {err:.3f} m  = {err / perim * 100:.1f}% ของเส้นรอบรูป {perim:.0f} m"
+            f"error      : {err:.3f} m  = {err / perim * 100:.1f}% of perimeter {perim:.0f} m"
         )
-        self.get_logger().info(f"เกณฑ์ M2  : < 5%  ->  {'ผ่าน' if err / perim < 0.05 else 'ไม่ผ่าน'}")
+        self.get_logger().info(f"M2 target  : < 5%  ->  {'PASS' if err / perim < 0.05 else 'FAIL'}")
         self.get_logger().info(line)
 
 

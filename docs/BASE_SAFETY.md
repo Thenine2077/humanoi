@@ -1,81 +1,81 @@
-# ความปลอดภัยของฐานล้อ — กันชน lidar ชั้น Mega
+# Base safety — lidar guard in the Mega layer
 
-ฐานหยุดเองได้ 4 ชั้น ชั้นล่างสุด (Mega) ทำงานแม้ Pi ค้าง
+The base can stop itself at 4 layers; the lowest layer (Mega) works even if the Pi hangs
 
-| ชั้น | ทำงานเมื่อไร | หยุดเมื่อ |
+| Layer | Active when | Stops when |
 |---|---|---|
-| Mega | ตลอด | SWA ขึ้น · รีโมทดับ/หลุด · ROS เงียบเกิน 0.5 วิ |
-| **Mega + กันชน lidar** | `arm base` (ค่าเริ่ม) | คำสั่ง **รีโมทหรือ ROS** ที่พาไปทิศที่มีของ ใกล้กว่า 0.30 m · Pi/relay_bridge เงียบ |
-| relay_bridge | `arm base` | ไม่มีคำสั่ง 0.5 วิ · ไม่มี lidar = ห้ามทุกทิศ |
-| base_motion | `arm drive` / `arm mission` | ของในทาง 0.35 m = หยุดรอ (โล่ง 1 วิไปต่อ, 15 วิเลิก) |
+| Mega | Always | SWA up · remote off/lost · ROS silent for more than 0.5 s |
+| **Mega + lidar guard** | `arm base` (default) | A **remote or ROS** command heading toward an obstacle closer than 0.30 m · Pi/relay_bridge silent |
+| relay_bridge | `arm base` | No command for 0.5 s · no lidar = all directions blocked |
+| base_motion | `arm drive` / `arm mission` | Obstacle in the path within 0.35 m = stop and wait (clear for 1 s → continue, 15 s → give up) |
 
-## กันชน lidar ทำงานยังไง
+## How the lidar guard works
 
-1. relay_bridge ฟัง `/scan` → ทุกทิศ (หน้า หลัง ซ้าย ขวา หมุน) ดูว่ามีจุดในกรอบทางที่จะไปไหม
-   - เดินหน้า/ถอย/สไลด์: กรอบกว้างกว่าตัวหุ่นข้างละ 5 cm ยื่นออกไป `stop_dist` 0.30 m จากขอบตัว
-   - หมุน: วงที่มุมตัวหุ่นกวาด + 5 cm
-2. ส่ง `G <บิต>` ให้ Mega ทุก 50 ms (1 หน้า 2 หลัง 4 ซ้าย 8 ขวา 16 หมุน)
-3. Mega คิดว่าคำสั่งล้อตอนนี้ (จากรีโมทหรือ ROS) พาตัวหุ่นไปทิศไหน — ไปทิศที่ห้าม = หยุดทุกล้อทันที
-   - **ถอยหนี/สไลด์หนีของได้เสมอ** ห้ามแค่ทิศที่มีของ
-   - ของออกไปไกลเกิน 0.35 m ต่อเนื่อง 0.5 วิ ถึงปลด (กัน relay กระพริบตอนของอยู่ตรงขอบ)
+1. relay_bridge listens to `/scan` → for every direction (forward, back, left, right, rotate) it checks for points inside the box along the path
+   - Forward/back/strafe: a box 5 cm wider than the robot on each side, extending `stop_dist` 0.30 m from the body edge
+   - Rotate: the circle swept by the robot's corners + 5 cm
+2. Sends `G <bits>` to the Mega every 50 ms (1 forward, 2 back, 4 left, 8 right, 16 rotate)
+3. The Mega works out which way the current wheel command (from the remote or ROS) moves the robot — a blocked direction = all wheels stop immediately
+   - **Backing away/strafing away from an obstacle is always allowed**; only the direction with the obstacle is blocked
+   - Released only once the obstacle is beyond 0.35 m for 0.5 s straight (prevents relay chatter when the obstacle sits right at the edge)
 
-| สถานการณ์ | Mega ทำอะไร |
+| Situation | What the Mega does |
 |---|---|
-| Mega เพิ่งบูต ยังไม่ได้ยิน Pi | ไม่กัน — ขับด้วยรีโมทอย่างเดียวได้เหมือนเดิม |
-| `arm base` เปิด แต่ไม่ได้เปิด `arm lidar` | **ห้ามทุกทิศ** (ล้อไม่หมุนเลย) |
-| lidar หลุดกลางทาง | ห้ามทุกทิศภายใน ~0.5 วิ |
-| Pi ค้าง / relay_bridge ตาย / สาย USB Mega หลุด / Ctrl+C `arm base` | Mega ห้ามทุกทิศเองใน 0.5 วิ (`GUARD:LOST`) |
-| อยากขับต่อตอน LOST (ไม่มี lidar) | **โยก SWA ขึ้นแล้วลงหนึ่งครั้ง** → ขับได้โดยไม่มีกันชน จน Pi กลับมาส่งใหม่ |
-| `arm base noguard` | ไม่กัน (ส่ง `G OFF`) — ใช้ตอนยกล้อจูน/ทดสอบเท่านั้น |
+| Mega just booted, hasn't heard from the Pi yet | No guard — driving by remote alone works as before |
+| `arm base` running but `arm lidar` not started | **All directions blocked** (wheels don't turn at all) |
+| Lidar drops out mid-drive | All directions blocked within ~0.5 s |
+| Pi hangs / relay_bridge dies / Mega USB cable unplugged / Ctrl+C on `arm base` | The Mega blocks all directions by itself within 0.5 s (`GUARD:LOST`) |
+| Need to keep driving while LOST (no lidar) | **Flip SWA up and back down once** → drive without the guard until the Pi starts sending again |
+| `arm base noguard` | No guard (sends `G OFF`) — only for tuning/testing with the wheels lifted |
 
-ดูสถานะ: หน้าต่าง `arm base` บอก `กันชน: ห้าม F---T` ทุกครั้งที่เปลี่ยน · topic `/base_guard` · Mega ส่ง
-`GUARD:ON F----` / `GUARD:HOLD F----` (กำลังหยุดล้อไว้) / `GUARD:FREE` / `GUARD:LOST` / `GUARD:OFF` ใน `/motor_state`
+Status: the `arm base` window shows `guard: blocked F---T` on every change · topic `/base_guard` · the Mega sends
+`GUARD:ON F----` / `GUARD:HOLD F----` (holding the wheels stopped) / `GUARD:FREE` / `GUARD:LOST` / `GUARD:OFF` in `/motor_state`
 
-ค่าตั้ง: `ros2_ws/src/humanoi_base/config/base.yaml` หัวข้อ `guard:` · Mega: `GUARD_TIMEOUT`, `GUARD_LOST_STOPS`
-ใน `firmware/humanoi_base_mega/humanoi_base_mega.ino` (`GUARD_LOST_STOPS = false` = LOST แล้วขับได้เลย ไม่ต้องโยก SWA)
+Settings: `ros2_ws/src/humanoi_base/config/base.yaml`, `guard:` section · Mega: `GUARD_TIMEOUT`, `GUARD_LOST_STOPS`
+in `firmware/humanoi_base_mega/humanoi_base_mega.ino` (`GUARD_LOST_STOPS = false` = can drive right away when LOST, no SWA flip needed)
 
-## ตำแหน่ง lidar (ทำครั้งแรก + ทุกครั้งที่ถอด/ขยับ lidar)
+## Lidar position (first time + every time the lidar is removed/moved)
 
-กันชนคิดระยะจากขอบฐานด้วยตำแหน่ง lidar — เก็บที่เดียว `ros2_ws/src/humanoi_base/config/lidar_mount.yaml`
-(x หน้ากลางฐาน · y ไปซ้าย · z สูงจากพื้น · yaw_deg หันเบี้ยว) แก้แล้วปิด/เปิด `arm lidar` ใหม่
+The guard computes distances from the base edge using the lidar position — stored in one place, `ros2_ws/src/humanoi_base/config/lidar_mount.yaml`
+(x forward from base center · y to the left · z height above the floor · yaw_deg mounting yaw) after editing, restart `arm lidar`
 
-- x / y / z: ตลับเมตร (กลางหัว lidar ถึงขอบแผ่นฐานหน้า/หลัง/ซ้าย/ขวา) — 29 ต.ค. ได้ x = 17.5 cm, z = 23.5 cm
-- มุมเบี้ยว + ซ้าย/ขวาถูกด้าน: `arm lidar` แล้วอีกหน้าต่าง `arm lidar-check`
-  1. วางขวด/กระป๋อง/ขาเก้าอี้ ตั้งตรง หน้าหุ่นตรงแนวกลาง ห่าง ~1 m (วัดจากมุมหน้าซ้ายและมุมหน้าขวาของแผ่นฐานได้เท่ากัน)
-     กด Enter แล้วเดินออกห่างเกิน 1.5 m (มีเวลา 5 วิ) → บอกมุมเบี้ยว
-  2. ย้ายขวดไปข้างซ้ายของหุ่น 30–50 cm → ต้องขึ้น "ซ้าย/ขวาถูกด้าน"
-     ถ้าขึ้น "กลับด้าน" = กันชนห้ามผิดข้าง ห้ามใช้จนแก้ `laser_scan_dir` ใน lidar.launch.py
-  3. ตอบ y บันทึกมุม → ปิด/เปิด `arm lidar`
+- x / y / z: tape measure (lidar head center to the front/back/left/right edge of the base plate) — 29 Oct: x = 17.5 cm, z = 23.5 cm
+- Yaw + left/right orientation: `arm lidar`, then in another window `arm lidar-check`
+  1. Stand a bottle/can/chair leg upright in front of the robot on the center line, ~1 m away (equal distance from the front-left and front-right corners of the base plate)
+     press Enter, then walk more than 1.5 m away (you have 5 s) → it reports the yaw
+  2. Move the bottle 30–50 cm to the robot's left → it must show "left/right correct"
+     If it shows "reversed" = the guard blocks the wrong side; don't use it until `laser_scan_dir` in lidar.launch.py is fixed
+  3. Answer y to save the angle → restart `arm lidar`
 
-## ทดสอบก่อนแฟลช (ไม่ใช้ฮาร์ดแวร์)
+## Testing before flashing (no hardware)
 
 ```bash
 bash tools/mega_sim/run_tests.sh
 ```
-build เฟิร์มแวร์ Mega ตัวจริงเป็นโปรแกรม Linux (`tools/mega_sim`) ต่อ relay_bridge ตัวจริงผ่านพอร์ตจำลอง
-ใส่ lidar/รีโมทปลอม แล้วเล่นทุกกรณีในตารางข้างบน (ต้องมี g++ + ROS 2 Jazzy: WSL Ubuntu-24.04 หรือ container บน Pi)
+Builds the real Mega firmware as a Linux program (`tools/mega_sim`), connects it to the real relay_bridge through a virtual port,
+feeds fake lidar/remote input, and plays through every case in the table above (needs g++ + ROS 2 Jazzy: WSL Ubuntu-24.04 or the container on the Pi)
 
-## แฟลช + ทดสอบบนหุ่นจริง
+## Flashing + testing on the real robot
 
-แฟลชเหมือนเดิม (docs/wiring_encoders.md §แฟลชเฟิร์มแวร์) — **ปิดไฟมอเตอร์ก่อน** ไฟล์ `guard.h` ต้องอยู่โฟลเดอร์เดียวกับ .ino
-และต้องอัปเดต relay_bridge บน Pi พร้อมกัน (เฟิร์มแวร์เก่าไม่รู้จัก `G` — ไม่พัง แต่ไม่กัน)
+Flash as before (docs/wiring_encoders.md §Flashing the firmware) — **switch off motor power first**; `guard.h` must be in the same folder as the .ino
+and relay_bridge on the Pi must be updated at the same time (old firmware doesn't know `G` — nothing breaks, but there's no guard)
 
-1. ยกล้อ: `arm base noguard` → `arm wheel-check` ยังผ่านเหมือนเดิม
-2. `arm base` (ไม่เปิด lidar) → รีโมทดันคันโยก ล้อต้องไม่หมุน · หน้าต่าง base ขึ้น "ไม่มีค่า lidar"
-3. วางพื้น `arm lidar` + `arm base` → คนยืนห่าง 1.5 m ขับรีโมทเข้าหาช้าๆ → ต้องหยุดเอง
-   **วัดระยะที่เหลือจริง** (ไหลต่อหลังตัด relay) → ปรับ `stop_dist` ให้หยุดห่างพอ
-4. ตอนหยุดอยู่ ดึงคันโยกถอย → ต้องถอยได้
-5. คนเดินตัดหน้าตอนวิ่ง → หยุด · คนเดินพ้น → ปล่อยคันโยกแล้วดันใหม่ วิ่งต่อได้
-6. ถอด USB lidar ตอนวิ่ง → หยุดใน ~0.5 วิ · Ctrl+C `arm base` → รีโมทขับไม่ได้ → โยก SWA ขึ้น-ลง → ขับได้
+1. Wheels lifted: `arm base noguard` → `arm wheel-check` still passes as before
+2. `arm base` (lidar not started) → push the remote stick; the wheels must not turn · the base window shows "no lidar data"
+3. On the floor, `arm lidar` + `arm base` → a person stands 1.5 m away, drive slowly toward them by remote → it must stop by itself
+   **Measure the actual remaining distance** (coasting after the relays cut) → adjust `stop_dist` so it stops far enough away
+4. While stopped, pull the stick back → it must be able to reverse
+5. Someone walks across the front while driving → stops · once they've passed → release the stick and push again, it drives on
+6. Unplug the lidar USB while driving → stops within ~0.5 s · Ctrl+C on `arm base` → the remote can't drive → flip SWA up-down → can drive
 
-## ข้อจำกัด (ยังไม่ได้แก้)
+## Limitations (not fixed yet)
 
-- lidar เห็นแค่ระนาบเดียว **สูงจากพื้น 23.5 cm** (หน้าแข้งคน ขาโต๊ะ ผนัง เห็น)
-  - ไม่เห็น: ของเตี้ยกว่า 23.5 cm (กล่อง/สายบนพื้น เด็กนั่งพื้น) · ขอบโต๊ะ/ป้ายที่ยื่นเหนือระนาบ
-  - คนยืน: lidar เห็นหน้าแข้ง แต่ปลายเท้ายื่นมาหาหุ่นอีก ~15–20 cm → หยุดที่ 0.30 m จากหน้าแข้ง = เหลือ ~10 cm ถึงปลายเท้า
-    ระยะไหลหลังตัด relay ต้องน้อยกว่านั้น (วัดในข้อ 3 ข้างบน)
-  - โต๊ะที่จุดวางกล่อง: กันชนจะไม่ให้ฐานเข้าใกล้ขาโต๊ะเกิน 0.30 m — ระยะจอดที่จุด B ต้องเผื่อ
-- ด้านหลังมีมุมเงาเสา — ถอยหลังในมุมนั้นไม่ถูกกัน
-- กรอบคิดจากขนาดฐาน (53 × 42.5 cm) — แขนพับแล้วยื่นเลยฐาน ต้องขยาย `guard.footprint` (และ `scan_mask`)
-- ระยะหยุดจริง (relay + ไหลต่อ) ยังไม่ได้วัด — ซิมทดสอบได้แค่ตรรกะ ไม่ใช่มอเตอร์
-- ยังไม่มีปุ่ม E-stop ตัดไฟมอเตอร์
+- The lidar sees only one plane, **23.5 cm above the floor** (shins, table legs, walls are seen)
+  - Not seen: anything lower than 23.5 cm (boxes/cables on the floor, a child sitting on the floor) · table edges/signs that overhang above the plane
+  - A standing person: the lidar sees the shins, but the toes stick out another ~15–20 cm toward the robot → stopping 0.30 m from the shins = ~10 cm left to the toes
+    Coasting after the relays cut must be less than that (measured in step 3 above)
+  - Table at the tray drop-off point: the guard won't let the base get closer than 0.30 m to the table legs — the docking distance at point B must allow for this
+- There's a blind spot behind the mast at the rear — reversing into that zone isn't guarded
+- The box is computed from the base size (53 × 42.5 cm) — if folded arms stick out beyond the base, enlarge `guard.footprint` (and `scan_mask`)
+- Real stopping distance (relays + coasting) hasn't been measured yet — the sim only tests the logic, not the motors
+- No E-stop button that cuts motor power yet

@@ -1,49 +1,49 @@
 /*
  * rc_relay_motor_mega.ino
- * Arduino MEGA 2560 - FlySky FS-ST8 / FS-SR8 (PWM) คุมทิศ DC motor 2 ตัวผ่าน relay (ทดสอบล้อหน้า)
+ * Arduino MEGA 2560 - FlySky FS-ST8 / FS-SR8 (PWM) controls the direction of 2 DC motors through relays (front wheel test)
  *
- * ต่อสาย:
- *   ตัวรับ CH1..CH8 (ขา S) -> pin 2..9   (+/- ของตัวรับจาก 5V/GND ของ Mega)
- *   relay FL (หน้าซ้าย)  : เดินหน้า pin 10, ถอยหลัง pin 11
- *   relay FR (หน้าขวา)   : เดินหน้า pin 12, ถอยหลัง pin 13
- *   relay ต่อแบบเดียวกับ relay_motor_mega_4wd: COM -> ขั้วมอเตอร์, NO -> OUT+, NC -> OUT- ของ governor
+ * Wiring:
+ *   receiver CH1..CH8 (S pin) -> pin 2..9   (receiver +/- from the Mega's 5V/GND)
+ *   relay FL (front left)  : forward pin 10, reverse pin 11
+ *   relay FR (front right) : forward pin 12, reverse pin 13
+ *   relays wired the same as relay_motor_mega_4wd: COM -> motor terminal, NO -> OUT+, NC -> OUT- of the governor
  *
- * การบังคับ (ค่าที่วัดจากรีโมทจริง: คันโยก 1000-2000 กลาง 1500, SWA ขึ้น 2000 / ลง 1000):
- *   SWA (CH5, pin 6) ลง = ARM, ขึ้น = หยุดทุกล้อ
- *   คันโยกขวา ขึ้น/ลง (CH2, pin 3) = เดินหน้า / ถอยหลัง
- *   คันโยกขวา ซ้าย/ขวา (CH1, pin 2) = เลี้ยว (หมุนตัว: ล้อซ้ายถอย ล้อขวาเดิน และกลับกัน)
- *   relay เปิดปิดได้อย่างเดียว ความเร็วยังตั้งด้วยลูกบิด governor เหมือนเดิม
+ * Controls (values measured from the real remote: sticks 1000-2000, center 1500, SWA up 2000 / down 1000):
+ *   SWA (CH5, pin 6) down = ARM, up = stop all wheels
+ *   right stick up/down    (CH2, pin 3) = forward / reverse
+ *   right stick left/right (CH1, pin 2) = turn (spin in place: left wheel reverses, right wheel forward, and vice versa)
+ *   relays are on/off only; speed is still set with the governor knob as before
  *
- * ความปลอดภัย:
- *   1) ต้องเห็น SWA อยู่ข้างบน (ไม่ ARM) ก่อนหนึ่งครั้งหลังเปิดเครื่องหรือหลังสัญญาณหาย ถึงจะ ARM ได้
- *   2) สัญญาณหายเกิน SIGNAL_TIMEOUT_MS -> หยุดทุกล้อ (ที่รีโมทให้ FAILSAFE เป็น NOT SET / NONE = ไม่มีพัลส์)
- *   3) จะกลับทาง ต้องหยุดค้าง REVERSE_DELAY ก่อน, ไม่เปิด relay สองตัวของล้อเดียวกันพร้อมกัน
- *   4) relay ถูกสั่ง "ปิด" ก่อนตั้งขาเป็น OUTPUT จะได้ไม่กระตุกตอนบูต
- *   !! pin 13 = LED บนบอร์ด, bootloader กะพริบตอนรีเซ็ต/อัปโหลด -> relay FR ถอยหลังอาจกระตุก
- *      ถอดไฟมอเตอร์ตอนอัปโหลด หรือย้าย FR ถอยหลังไปขาอื่น (เช่น 23) แล้วแก้ PIN_REV
+ * Safety:
+ *   1) SWA must be seen up (not ARMED) once after power-on or after signal loss before it can ARM
+ *   2) signal lost longer than SIGNAL_TIMEOUT_MS -> stop all wheels (set the remote's FAILSAFE to NOT SET / NONE = no pulses)
+ *   3) reversing requires a REVERSE_DELAY stop first; both relays of one wheel are never on together
+ *   4) relays are set "off" before the pins become OUTPUT, so nothing twitches at boot
+ *   !! pin 13 = on-board LED, the bootloader blinks it on reset/upload -> the FR reverse relay may twitch
+ *      disconnect motor power while uploading, or move FR reverse to another pin (e.g. 23) and change PIN_REV
  *
- * Serial 115200 (ทุก 250 ms): "CH1 1500 CH2 1500 CH5 2000 | ARMED | FL S FR S"
+ * Serial 115200 (every 250 ms): "CH1 1500 CH2 1500 CH5 2000 | ARMED | FL S FR S"
  */
 
-// ---------------- ค่าที่อาจต้องปรับ ----------------
-const uint8_t PIN_CH1 = 2;  // เลี้ยว
-const uint8_t PIN_CH2 = 3;  // เดินหน้า/ถอย
+// ---------------- values you may need to tune ----------------
+const uint8_t PIN_CH1 = 2;  // turn
+const uint8_t PIN_CH2 = 3;  // forward/reverse
 const uint8_t PIN_CH5 = 6;  // SWA
 
 const uint8_t NUM_MOTORS = 2;
 const char *MOTOR_NAME[NUM_MOTORS] = {"FL", "FR"};
 const uint8_t PIN_FWD[NUM_MOTORS] = {10, 12};
 const uint8_t PIN_REV[NUM_MOTORS] = {11, 13};
-const bool INVERT[NUM_MOTORS] = {false, false};  // ล้อไหนหมุนกลับด้าน ตั้ง true
+const bool INVERT[NUM_MOTORS] = {false, false};  // set true for any wheel that spins backwards
 
-const bool RELAY_ACTIVE_LOW = true;  // โมดูล relay ของโปรเจ็คนี้ LOW = ทำงาน
+const bool RELAY_ACTIVE_LOW = true;  // this project's relay module: LOW = on
 
-const float ENGAGE = 0.35;   // คันโยกต้องเกินนี้ล้อถึงหมุน (0-1 จากกลางถึงสุด)
-const float RELEASE = 0.20;  // หมุนอยู่แล้ว ลดต่ำกว่านี้ถึงหยุด (กันกระพริบตรงขอบ)
-const unsigned long REVERSE_DELAY = 500;      // หยุดค้างก่อนกลับทาง (ms)
-const unsigned long SIGNAL_TIMEOUT_MS = 300;  // ไม่มีพัลส์ถูกต้องเกินนี้ = หยุด
-// ตัวรับส่งพัลส์ทุกช่องเกือบพร้อมกันต่อเฟรม อ่านช่องหนึ่งเสร็จ ช่องถัดไปต้องรอเฟรมใหม่
-// เลยต้องรอได้นานกว่าหนึ่งเฟรมเผื่อไว้ (25 ms เคยสั้นเกิน อ่านได้สลับช่องไม่เคยครบ)
+const float ENGAGE = 0.35;   // stick must exceed this for the wheel to spin (0-1 from center to full)
+const float RELEASE = 0.20;  // already spinning: must drop below this to stop (prevents flicker at the threshold)
+const unsigned long REVERSE_DELAY = 500;      // stop time before reversing (ms)
+const unsigned long SIGNAL_TIMEOUT_MS = 300;  // no valid pulse for longer than this = stop
+// The receiver sends every channel's pulse at almost the same time each frame; after reading one channel, the next must wait for a new frame
+// so allow a wait longer than one frame, with margin (25 ms was too short: it read alternating channels and never got them all)
 const unsigned long PULSE_TIMEOUT_US = 60000;
 const unsigned long PRINT_MS = 250;
 // ---------------------------------------------------
@@ -66,7 +66,7 @@ void relayWrite(uint8_t pin, bool on) {
 
 void applyMotor(uint8_t i, Dir d) {
   Dir wired = INVERT[i] ? (Dir)(-d) : d;
-  relayWrite(PIN_FWD[i], false);  // ปิดทั้งคู่ก่อน แล้วค่อยเปิดตัวที่ต้องการ
+  relayWrite(PIN_FWD[i], false);  // turn both off first, then switch on the one needed
   relayWrite(PIN_REV[i], false);
   if (wired == D_FWD) relayWrite(PIN_FWD[i], true);
   if (wired == D_REV) relayWrite(PIN_REV[i], true);
@@ -74,7 +74,7 @@ void applyMotor(uint8_t i, Dir d) {
   current[i] = d;
 }
 
-// ทุกล้อผ่าน STOP ก่อนกลับทาง และรอ REVERSE_DELAY นับจากตอนหยุด
+// Every wheel goes through STOP before reversing and waits REVERSE_DELAY from the moment it stopped
 void updateMotor(uint8_t i, unsigned long now) {
   if (target[i] == current[i]) return;
   if (current[i] != D_STOP) {
@@ -84,7 +84,7 @@ void updateMotor(uint8_t i, unsigned long now) {
   }
 }
 
-// พัลส์ 1000-2000 us -> -1..1, ค่าผิดช่วง = 0 ใน *ok
+// pulse 1000-2000 us -> -1..1, out of range = 0 in *ok
 float stickValue(int us, bool *ok) {
   if (us < 900 || us > 2100) {
     *ok = false;
@@ -94,7 +94,7 @@ float stickValue(int us, bool *ok) {
   return v > 1 ? 1 : (v < -1 ? -1 : v);
 }
 
-// แปลงค่าคันโยกเป็นทิศ พร้อม hysteresis เทียบกับทิศที่หมุนอยู่
+// convert the stick value to a direction, with hysteresis relative to the current direction
 Dir toDir(float v, Dir now) {
   if (now == D_FWD && v > RELEASE) return D_FWD;
   if (now == D_REV && v < -RELEASE) return D_REV;
@@ -109,7 +109,7 @@ char dirChar(Dir d) {
 
 void setup() {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-    relayWrite(PIN_FWD[i], false);  // ตั้งระดับ "ปิด" ก่อน pinMode จะได้ไม่กระตุก
+    relayWrite(PIN_FWD[i], false);  // set the "off" level before pinMode so nothing twitches
     relayWrite(PIN_REV[i], false);
     pinMode(PIN_FWD[i], OUTPUT);
     pinMode(PIN_REV[i], OUTPUT);
@@ -136,7 +136,7 @@ void loop() {
 
   if (!signal) {
     armed = false;
-    sawDisarmed = false;  // สัญญาณกลับมาแล้วต้องยก SWA ขึ้นก่อนหนึ่งครั้ง
+    sawDisarmed = false;  // signal is back: SWA must be raised once first
   } else if (ok && swaValid) {
     bool swaDown = ch5 < 1500;
     if (!swaDown) sawDisarmed = true;
@@ -146,7 +146,7 @@ void loop() {
   float mix[NUM_MOTORS] = {drive + turn, drive - turn};  // FL, FR
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     target[i] = armed ? toDir(mix[i], current[i]) : D_STOP;
-    if (!armed && current[i] != D_STOP) applyMotor(i, D_STOP);  // ปลด ARM = หยุดทันที
+    if (!armed && current[i] != D_STOP) applyMotor(i, D_STOP);  // disarmed = stop immediately
     updateMotor(i, now);
   }
 

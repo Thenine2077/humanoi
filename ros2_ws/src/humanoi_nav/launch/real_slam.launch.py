@@ -1,17 +1,17 @@
-"""SLAM กับลิดาร์จริง (ยังไม่มี encoder) — รันบน Pi ใน container humanoi_ros
+"""SLAM with the real lidar (no encoders yet) — runs on the Pi in the humanoi_ros container
 
   ros2 launch humanoi_nav real_slam.launch.py
 
-ลิดาร์ STL-19P -> /scan_raw -> scan_mask (ตัดจุดบนตัวหุ่น) -> /scan -> rf2o_laser_odometry -> /odom
+STL-19P lidar -> /scan_raw -> scan_mask (removes points on the robot body) -> /scan -> rf2o_laser_odometry -> /odom
                                                                     +-> slam_toolbox -> /map + TF map->odom
-ดูใน Foxglove (ws://EIT-Raspberry-Pi-5.local:8765): 3D panel, Display frame = map, เปิด /map กับ /scan
+View in Foxglove (ws://EIT-Raspberry-Pi-5.local:8765): 3D panel, Display frame = map, enable /map and /scan
 
-ถือลิดาร์เดินช้าๆ (หรือขับฐาน) ให้ทั่วห้อง — rf2o เดาการเคลื่อนที่จากสแกนที่ต่อเนื่องกัน
-หมุนเร็วหรือเดินเร็วเกินจะหลุด ให้ช้าไว้ก่อน แล้วเซฟแผนที่:
+Carry the lidar slowly (or drive the base) around the whole room — rf2o estimates motion from consecutive scans
+and loses track if you turn or walk too fast, so take it slowly, then save the map:
   ros2 run nav2_map_server map_saver_cli -f /humanoi_ws/src/humanoi_nav/maps/real_room
 
-standalone:=true (ค่าเริ่มต้น) = ยังไม่มี robot_state_publisher บน Pi
-  lidar.launch.py จะ publish static TF base_footprint->laser_link ให้เอง
+standalone:=true (default) = no robot_state_publisher on the Pi yet
+  lidar.launch.py publishes the static TF base_footprint->laser_link itself
 """
 import os
 
@@ -39,7 +39,7 @@ def generate_launch_description():
         }.items(),
     )
 
-    # init_pose_from_topic ต้องว่าง ไม่งั้นมันรอ /base_pose_ground_truth (มีแค่ในซิมของผู้เขียน)
+    # init_pose_from_topic must be empty, otherwise it waits for /base_pose_ground_truth (only in the author's sim)
     rf2o = Node(
         package="rf2o_laser_odometry",
         executable="rf2o_laser_odometry_node",
@@ -52,7 +52,7 @@ def generate_launch_description():
             "base_frame_id": "base_footprint",
             "odom_frame_id": "odom",
             "init_pose_from_topic": "",
-            "freq": 10.0,  # เท่ารอบลิดาร์
+            "freq": 10.0,  # matches the lidar rate
         }],
     )
 
@@ -64,8 +64,8 @@ def generate_launch_description():
         }.items(),
     )
 
-    # ดูแผนที่ระหว่างทำจาก PC: Foxglove -> ws://<Pi>:8765 (ปิดได้ถ้ามีตัวอื่นเปิดพอร์ตนี้อยู่แล้ว)
-    # เปิดโหนดตรงๆ — include foxglove_bridge_launch.xml จาก Python แล้ว port กลายเป็น string โหนดล้มทันที
+    # watch the map being built from the PC: Foxglove -> ws://<Pi>:8765 (turn off if something else already uses this port)
+    # start the node directly — including foxglove_bridge_launch.xml from Python turns port into a string and the node crashes immediately
     foxglove = Node(
         package="foxglove_bridge",
         executable="foxglove_bridge",
@@ -76,11 +76,11 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("foxglove", default_value="true", choices=["true", "false"],
-                              description="เปิด foxglove_bridge (พอร์ต 8765) ด้วย"),
+                              description="also start foxglove_bridge (port 8765)"),
         DeclareLaunchArgument("lidar_port", default_value=LIDAR_BY_ID,
-                              description="พอร์ตลิดาร์ (by-id ไม่สลับกับ Mega / บอร์ดมือ)"),
+                              description="lidar port (by-id, so it never swaps with the Mega / hand board)"),
         DeclareLaunchArgument("standalone", default_value="true", choices=["true", "false"],
-                              description="true = ไม่มี robot_state_publisher ให้ลิดาร์ publish TF เอง"),
+                              description="true = no robot_state_publisher, so the lidar publishes the TF itself"),
         lidar,
         rf2o,
         slam,

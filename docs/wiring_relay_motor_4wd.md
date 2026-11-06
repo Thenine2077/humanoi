@@ -1,55 +1,55 @@
-# การต่อวงจร — 4 มอเตอร์ mecanum (Arduino MEGA + relay 8 ตัว + PWM governor)
+# Wiring — 4 mecanum motors (Arduino MEGA + 8 relays + PWM governor)
 
-ต่อยอดจาก `wiring_relay_motor.md` (1 มอเตอร์) — ทำซ้ำแนวคิดเดิม 4 ชุด
+Builds on `wiring_relay_motor.md` (1 motor) — the same idea repeated 4 times
 
-## บล็อกไดอะแกรม
+## Block diagram
 
 ```
                       USB
   ROS 2 PC  <=========>  Arduino MEGA 2560
   (relay_bridge             │
-   protocol=mecanum4)       │  pin 22,24,26,28 -> IN เดินหน้า (FL,FR,RL,RR)
-                            │  pin 23,25,27,29 -> IN ถอยหลัง  (FL,FR,RL,RR)
-                            │  5V,GND -> เลี้ยงโมดูล relay
-                            └  pin 13 = LED สถานะ
+   protocol=mecanum4)       │  pin 22,24,26,28 -> IN forward (FL,FR,RL,RR)
+                            │  pin 23,25,27,29 -> IN reverse (FL,FR,RL,RR)
+                            │  5V,GND -> relay module power
+                            └  pin 13 = status LED
 
-  แหล่งจ่าย 24V ──► PWM governor (ลูกบิด) ──► บัส OUT+ / OUT−
-                                                │
-              บัส OUT+/OUT−  แยกเข้า relay 2 ตัว ต่อ 1 ล้อ (รวม 8 ตัว)
-              แต่ละคู่:  NO->OUT+  NC->OUT−  COMx2->ขั้วมอเตอร์ A,B ของล้อนั้น
+  24V supply ──► PWM governor (knob) ──► OUT+ / OUT− bus
+                                           │
+              OUT+/OUT− bus splits into 2 relays per wheel (8 in total)
+              each pair:  NO->OUT+  NC->OUT−  COMx2->that wheel's motor terminals A,B
 ```
 
-> governor 1 ตัวป้อนทั้ง 4 มอเตอร์ขนานกันได้ (ความเร็วเท่ากันทุกล้อ พอสำหรับทิศ 8 แบบ)
-> ถ้าอยากคุมความเร็วต่อล้อจริง ต้องรอ MDDS10 (Stage 1 ของ roadmap)
+> One governor can feed all 4 motors in parallel (same speed on every wheel, enough for the 8 directions)
+> Real per-wheel speed control has to wait for the MDDS10 (roadmap Stage 1)
 
-## ตาราง pin ↔ ล้อ
+## Pin ↔ wheel table
 
-| ล้อ | index | relay FWD (pin) | relay REV (pin) |
+| Wheel | index | Relay FWD (pin) | Relay REV (pin) |
 |---|:---:|:---:|:---:|
-| หน้าซ้าย FL | 0 | 22 | 23 |
-| หน้าขวา FR | 1 | 24 | 25 |
-| หลังซ้าย RL | 2 | 26 | 27 |
-| หลังขวา RR | 3 | 28 | 29 |
+| Front left FL | 0 | 22 | 23 |
+| Front right FR | 1 | 24 | 25 |
+| Rear left RL | 2 | 26 | 27 |
+| Rear right RR | 3 | 28 | 29 |
 
-ปรับได้ที่ `PIN_FWD[]` / `PIN_REV[]` บนหัวไฟล์ `relay_motor_mega_4wd.ino`
+Adjustable in `PIN_FWD[]` / `PIN_REV[]` at the top of `relay_motor_mega_4wd.ino`
 
-## โปรโตคอล serial
+## Serial protocol
 
-| PC → MEGA | ความหมาย |
+| PC → MEGA | Meaning |
 |---|---|
-| `W f f f f` | ตั้งทิศ 4 ล้อ `f` = `F`\|`B`\|`S` ลำดับ FL FR RL RR (เว้นวรรคหรือไม่ก็ได้) |
-| `S` | หยุดทุกล้อ |
+| `W f f f f` | Set the 4 wheel directions, `f` = `F`\|`B`\|`S` in order FL FR RL RR (spaces optional) |
+| `S` | Stop all wheels |
 | `P` | ping → `OK` |
 
-| MEGA → PC | ความหมาย |
+| MEGA → PC | Meaning |
 |---|---|
-| `READY relay_motor_mega_4wd` | บูตเสร็จ |
-| `STATE:FBSF` | ทิศปัจจุบัน FL FR RL RR (ส่งเมื่อมีล้อเปลี่ยน) |
-| `WARN:timeout -> STOP` | watchdog ตัด |
+| `READY relay_motor_mega_4wd` | Boot complete |
+| `STATE:FBSF` | Current directions FL FR RL RR (sent when any wheel changes) |
+| `WARN:timeout -> STOP` | Watchdog cut |
 
-## mecanum mixing (ทำใน relay_bridge)
+## Mecanum mixing (done in relay_bridge)
 
-จาก twist ตัวถัง `(vx, vy, wz)` → ความเร็วเชิงมุมเป้าหมายต่อล้อ แล้วเอา**เครื่องหมาย**:
+From the body twist `(vx, vy, wz)` → target angular velocity per wheel, then take the **sign**:
 
 ```
 k = (track + wheelbase) / 2
@@ -59,52 +59,52 @@ RL = vx + vy - k*wz
 RR = vx - vy + k*wz
 ```
 
-| คำสั่ง | FL | FR | RL | RR |
+| Command | FL | FR | RL | RR |
 |---|:---:|:---:|:---:|:---:|
-| เดินหน้า `w` | F | F | F | F |
-| ถอย `s` | B | B | B | B |
-| สไลด์ซ้าย `a` | B | F | F | B |
-| สไลด์ขวา `d` | F | B | B | F |
-| หมุนซ้าย `q` | B | F | B | F |
-| หมุนขวา `e` | F | B | F | B |
-| ทแยงหน้า-ซ้าย | S | F | F | S |
-| ทแยงหน้า-ขวา | F | S | S | F |
+| Forward `w` | F | F | F | F |
+| Reverse `s` | B | B | B | B |
+| Strafe left `a` | B | F | F | B |
+| Strafe right `d` | F | B | B | F |
+| Rotate left `q` | B | F | B | F |
+| Rotate right `e` | F | B | F | B |
+| Diagonal front-left | S | F | F | S |
+| Diagonal front-right | F | S | S | F |
 
-ดูค่า mixing สดๆ : `ros2 topic echo /wheel_target` (Float64MultiArray = [FL, FR, RL, RR] rad/s)
+Live mixing values: `ros2 topic echo /wheel_target` (Float64MultiArray = [FL, FR, RL, RR] rad/s)
 
-## ทดสอบเป็นขั้น
+## Step-by-step testing
 
-### ขั้น A — firmware เดี่ยว (ยังไม่ต่อ relay, ตั้ง `RELAY_ACTIVE_LOW=false`)
+### Step A — firmware alone (relays not connected, set `RELAY_ACTIVE_LOW=false`)
 
-อัปโหลด → Serial Monitor 115200:
-- เห็น `READY relay_motor_mega_4wd`
-- พิมพ์ `W F S S S` → `STATE:FSSS` (แค่ FL หน้า) — ทดสอบทีละล้อ
-- พิมพ์ `W F F F F` → `STATE:FFFF` + LED pin 13 ติดค้าง
-- พิมพ์ `S` → `STATE:SSSS` + LED กะพริบ
-- หยุดพิมพ์ 1 วิ หลัง `W F F F F` → `WARN:timeout -> STOP`
+Upload → Serial Monitor at 115200:
+- See `READY relay_motor_mega_4wd`
+- Type `W F S S S` → `STATE:FSSS` (FL forward only) — test one wheel at a time
+- Type `W F F F F` → `STATE:FFFF` + pin 13 LED solid
+- Type `S` → `STATE:SSSS` + LED blinking
+- Stop typing for 1 s after `W F F F F` → `WARN:timeout -> STOP`
 
-### ขั้น B — mixing ฝั่ง ROS (ยังไม่ต้องมีบอร์ด)
+### Step B — ROS-side mixing (no board needed yet)
 
 ```bash
 ros2 run humanoi_base relay_bridge --ros-args -p port:=/dev/null -p protocol:=mecanum4
 ros2 run humanoi_teleop keyboard_teleop
-ros2 topic echo /motor_command      # เห็น "W F B F B" ฯลฯ ตามปุ่ม
-ros2 topic echo /wheel_target       # เห็นเลข 4 ตัว
+ros2 topic echo /motor_command      # shows "W F B F B" etc. per key
+ros2 topic echo /wheel_target       # shows 4 numbers
 ```
-เทียบกับตารางด้านบนว่าครบถูก
+Compare against the table above to check every entry
 
-### ขั้น C — ต่อ relay 8 ตัว (ยังไม่ต่อมอเตอร์)
+### Step C — connect the 8 relays (motors not connected yet)
 
-ตั้ง `RELAY_ACTIVE_LOW` ให้ตรงโมดูล อัปโหลดใหม่ → กดปุ่มแล้วฟังเสียง relay 8 ตัวคลิกตามตาราง
+Set `RELAY_ACTIVE_LOW` to match the module, upload again → press keys and listen for the 8 relays clicking per the table
 
-### ขั้น D — ต่อ governor + 4 มอเตอร์
+### Step D — connect the governor + 4 motors
 
-ลูกบิดต่ำสุดก่อน · ยกล้อลอยพื้นตอนเทสแรก · กด `w` → 4 ล้อหมุนหน้า · `a` → ลาย mecanum
+Knob at minimum first · wheels lifted off the floor for the first test · press `w` → all 4 wheels turn forward · `a` → mecanum strafe pattern
 
-### ขั้น E — M4 : Gazebo + 4 มอเตอร์
+### Step E — M4 : Gazebo + 4 motors
 
 ```bash
 ros2 launch humanoi_base sim_and_motor.launch.py
 ros2 run humanoi_teleop keyboard_teleop
 ```
-กดปุ่ม → หุ่นใน Gazebo กับล้อจริงไปทางเดียวกัน
+Press keys → the robot in Gazebo and the real wheels move in the same direction

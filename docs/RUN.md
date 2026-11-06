@@ -1,6 +1,6 @@
-# RUN — คำสั่งรันทดสอบ (cheat sheet)
+# RUN — test commands (cheat sheet)
 
-ทุกหน้าต่าง WSL ขึ้นต้นด้วย:
+Every WSL window starts with:
 ```bash
 wsl -d Ubuntu-24.04
 cd /mnt/c/Users/User/Desktop/Humanoi/ros2_ws && source install/setup.bash
@@ -8,7 +8,7 @@ cd /mnt/c/Users/User/Desktop/Humanoi/ros2_ws && source install/setup.bash
 
 ---
 
-## 1. ซิมอย่างเดียว (M1 / M2)
+## 1. Sim only (M1 / M2)
 
 **WSL 1**
 ```bash
@@ -18,25 +18,25 @@ ros2 launch humanoi_description sim.launch.py
 ```bash
 ros2 run humanoi_teleop keyboard_teleop
 ```
-(วัด odom: `ros2 run humanoi_teleop square_drive --ros-args -p use_sim_time:=true`)
+(measure odom: `ros2 run humanoi_teleop square_drive --ros-args -p use_sim_time:=true`)
 
 ---
 
-## 2. เชื่อม Arduino เข้า WSL (ต้องทำก่อนทุกครั้งที่จะคุยกับ Mega)
+## 2. Attach the Arduino to WSL (required every time before talking to the Mega)
 
 **PowerShell (Windows):**
 ```
 usbipd list
-usbipd bind --busid 1-8      # ครั้งเดียวพอ ข้ามได้ถ้าเคยทำ
+usbipd bind --busid 1-8      # once is enough, skip if already done
 usbipd attach --wsl --busid 1-8
 ```
-- `not shared` → `usbipd bind --busid 1-8` ก่อน
-- จะอัปโหลด sketch ใหม่จาก Arduino IDE → `usbipd detach --busid 1-8` ก่อน แล้ว attach ใหม่หลังอัปโหลด
-- เช็คใน WSL: `ls /dev/ttyACM*`
+- `not shared` → run `usbipd bind --busid 1-8` first
+- To upload a new sketch from the Arduino IDE → `usbipd detach --busid 1-8` first, then attach again after uploading
+- Check in WSL: `ls /dev/ttyACM*`
 
 ---
 
-## 3. มอเตอร์อย่างเดียว — 1 ตัว (M3)
+## 3. Motor only — 1 motor (M3)
 
 sketch: `firmware/relay_motor_mega/` · `RELAY_ACTIVE_LOW = true`
 
@@ -51,7 +51,7 @@ ros2 run humanoi_teleop keyboard_teleop
 
 ---
 
-## 4. มอเตอร์อย่างเดียว — 4 ล้อ mecanum (M3b / Step D)
+## 4. Motors only — 4 mecanum wheels (M3b / Step D)
 
 sketch: `firmware/relay_motor_mega_4wd/` · `RELAY_ACTIVE_LOW = true`
 
@@ -63,14 +63,14 @@ ros2 run humanoi_base relay_bridge --ros-args -p port:=/dev/ttyACM0 -p protocol:
 ```bash
 ros2 run humanoi_teleop keyboard_teleop
 ```
-**WSL 3 (ดูคำสั่ง)**
+**WSL 3 (watch the commands)**
 ```bash
 ros2 topic echo /motor_command
 ```
 
 ---
 
-## 5. Gazebo + 4 มอเตอร์ พร้อมกัน (M4 / Step E)
+## 5. Gazebo + 4 motors together (M4 / Step E)
 
 **WSL 1**
 ```bash
@@ -83,7 +83,7 @@ ros2 run humanoi_teleop keyboard_teleop
 
 ---
 
-## 6. เช็ค mecanum mixing โดยไม่ต้องมีบอร์ด (dry-run)
+## 6. Check mecanum mixing without a board (dry-run)
 
 **WSL 1**
 ```bash
@@ -93,59 +93,59 @@ ros2 run humanoi_base relay_bridge --ros-args -p port:=none -p protocol:=mecanum
 
 ---
 
-## 7. SLAM สร้างแผนที่ (M6)
+## 7. SLAM mapping (M6)
 
 **WSL 1** `ros2 launch humanoi_description sim.launch.py world:=room rviz:=true`
 **WSL 2** `ros2 launch humanoi_nav slam.launch.py`
-**WSL 3** `ros2 run humanoi_teleop keyboard_teleop`  → ขับทั่วห้อง
+**WSL 3** `ros2 run humanoi_teleop keyboard_teleop`  → drive around the whole room
 **WSL 4** `ros2 run nav2_map_server map_saver_cli -f src/humanoi_nav/maps/room --ros-args -p use_sim_time:=true`
 
 ---
 
-## 8. Nav2 ไป goal — ซิมอย่างเดียว (M7)
+## 8. Nav2 to a goal — sim only (M7)
 
 **WSL 1** `ros2 launch humanoi_description sim.launch.py world:=room rviz:=true`
 **WSL 2** `ros2 launch humanoi_nav nav2.launch.py`
-RViz: Fixed Frame → `map` → **2D Goal Pose** คลิกจุดหมาย
+RViz: Fixed Frame → `map` → **2D Goal Pose**, click the destination
 
 ---
 
-## 9. หลบสิ่งกีดขวางที่ไม่อยู่ในแผนที่ — ซิมอย่างเดียว (M8)
+## 9. Avoiding obstacles not in the map — sim only (M8)
 
-world ใหม่ `room_obstacle` = `room.sdf` เดิม + กล่องแดง `box_new` ที่ (2.3, 0.3) ซึ่ง**ไม่มีใน `maps/room.pgm`**
-(แผนที่สร้างจาก `room.sdf` ก่อนเพิ่มกล่องนี้) กีดขวางเส้นตรงจากจุดสปอว์น (0,0) ไปทาง +x พอดี
+New world `room_obstacle` = the original `room.sdf` + a red box `box_new` at (2.3, 0.3) that is **not in `maps/room.pgm`**
+(the map was built from `room.sdf` before this box was added), blocking the straight line from the spawn point (0,0) toward +x
 
 **WSL 1**
 ```bash
 ros2 launch humanoi_description sim.launch.py world:=room_obstacle rviz:=true
 ```
-**WSL 2** (ยังใช้แผนที่เดิม — ไม่ต้อง SLAM ใหม่)
+**WSL 2** (still uses the original map — no need to redo SLAM)
 ```bash
 ros2 launch humanoi_nav nav2.launch.py
 ```
-RViz: Fixed Frame → `map` → ถ้าตำแหน่งเพี้ยน ใช้ **2D Pose Estimate** ยืนยันที่ (0,0) ก่อน →
-**2D Goal Pose** คลิกจุดฝั่งตรงข้ามกล่อง (เช่น x≈3.5, y≈0)
+RViz: Fixed Frame → `map` → if the position is off, confirm it at (0,0) with **2D Pose Estimate** first →
+**2D Goal Pose**, click a point on the far side of the box (e.g. x≈3.5, y≈0)
 
-สิ่งที่ควรเห็น:
-- global path เส้นแรกพุ่งตรงไปทางกล่อง (เพราะ static map ไม่รู้จักกล่อง)
-- พอ `/scan` เห็นกล่อง → global costmap ที่จุดนั้นกลายเป็น obstacle (สีดำ/inflation สีม่วงใน RViz) →
-  planner replan (ทุก ~1 วิ ตาม default BT) → เส้นทางหักอ้อมกล่อง
-- หุ่นเดินตามเส้นทางใหม่ อ้อมกล่องไปถึง goal โดยไม่ชน
+What you should see:
+- The first global path heads straight at the box (because the static map doesn't know about it)
+- Once `/scan` sees the box → the global costmap marks that spot as an obstacle (black/purple inflation in RViz) →
+  the planner replans (every ~1 s per the default BT) → the path bends around the box
+- The robot follows the new path around the box to the goal without hitting it
 
-ถ้าเส้นทางไม่อ้อม (พุ่งชนตรงๆ) ให้เช็ค:
-- `/scan` ขึ้นใน RViz จริงไหม (topic `LaserScan` → `/scan`, Fixed Frame ต้องไม่ error)
-- local/global costmap display เปิดอยู่ใน `view.rviz`
-- inflation_layer/obstacle_layer โหลดจาก `nav2.yaml` สำเร็จ (ดู log ตอน controller_server/planner_server ขึ้น)
+If the path doesn't go around (drives straight into it), check:
+- Is `/scan` actually showing in RViz (topic `LaserScan` → `/scan`, Fixed Frame must have no error)
+- Local/global costmap displays are enabled in `view.rviz`
+- inflation_layer/obstacle_layer loaded from `nav2.yaml` successfully (see the log when controller_server/planner_server start)
 
-**อย่า** รัน `map_saver_cli` ทับ `maps/room.pgm` ใน world นี้ — กล่องใหม่ต้องไม่อยู่ในแผนที่ ไม่งั้นเทสต์ M8 ไม่มีความหมาย
+**Don't** run `map_saver_cli` over `maps/room.pgm` in this world — the new box must not be in the map, or the M8 test is meaningless
 
 ---
 
-## 9b. คนเดินตัดหน้าตอนหุ่นวิ่งไป goal คงที่ (M8 เสริม — dynamic obstacle)
+## 9b. A person walking across the path while the robot drives to a fixed goal (M8 extra — dynamic obstacle)
 
-ต่างจากหัวข้อ 9 ตรงที่กล่องไม่ได้อยู่ตรงนั้นตั้งแต่แรก — จำลอง "คน" (ทรงกระบอกสีส้ม `walker`)
-ที่ยืนอยู่นอกเส้นทาง แล้วค่อยสั่งให้เดินตัดผ่านเส้นทางกลางอากาศตอนหุ่นวิ่งไป goal ที่ตั้งไว้คงที่แล้ว
-world ใหม่ `room_walker` — สิ่งกีดขวางแบบเดิม (box_1/box_2/pillar) ตรงกับแผนที่เป๊ะ ใช้แผนที่เดิมได้เลย
+Unlike section 9, the obstacle isn't there from the start — it simulates a "person" (orange cylinder `walker`)
+standing off the path, then commanded to walk across the path mid-route while the robot drives to a goal that's already set
+New world `room_walker` — the original obstacles (box_1/box_2/pillar) match the map exactly, so the original map works as is
 
 **WSL 1**
 ```bash
@@ -156,32 +156,32 @@ ros2 launch humanoi_description sim.launch.py world:=room_walker rviz:=true
 ros2 launch humanoi_nav nav2.launch.py
 ```
 
-**ใน RViz:** Fixed Frame → `map` → (ถ้าตำแหน่งเพี้ยน) 2D Pose Estimate ที่ (0,0) → **2D Goal Pose**
-คลิกจุด goal คงที่ เช่น x≈4.0, y≈0 (หุ่นเริ่มวิ่งตามเส้นทางที่ยังโล่งอยู่)
+**In RViz:** Fixed Frame → `map` → (if the position is off) 2D Pose Estimate at (0,0) → **2D Goal Pose**,
+click a fixed goal, e.g. x≈4.0, y≈0 (the robot starts driving along the still-clear path)
 
-**WSL 3** — สั่งให้ walker เดินตัด-กลับวนซ้ำอัตโนมัติด้วยโหนด `walker_patrol`
-(เดินขึ้นเหนือ +y ผ่านเส้นทางที่ x≈2.0 แล้วย้อนกลับ -y สลับกันเป็นวงรอบ ไม่ต้องสั่งมือทีละครั้ง):
+**WSL 3** — make the walker cross back and forth automatically with the `walker_patrol` node
+(walks north along +y across the path at x≈2.0, then back along -y, alternating in a loop — no need to command it by hand each time):
 ```bash
 ros2 run humanoi_teleop walker_patrol
 ```
-วนไม่รู้จบจนกด Ctrl-C (จะสั่งหยุด walker ให้อัตโนมัติก่อนออก) หรือกำหนดจำนวนรอบ/ความเร็ว/ระยะเอง:
+Loops forever until Ctrl-C (it stops the walker automatically before exiting), or set the number of loops/speed/distance yourself:
 ```bash
 ros2 run humanoi_teleop walker_patrol --ros-args -p loops:=3 -p speed:=0.6 -p pause:=1.5
 ```
 
-สิ่งที่ควรเห็น: ตอนแรกหุ่นวิ่งตรงเข้า goal ตามเส้นทางเดิม พอ `/scan` เจอ walker เดินเข้ามาขวาง
-local/global costmap อัปเดตทันที (มาร์คจุดที่ walker อยู่ตอนนั้นเป็น obstacle) → หุ่นชะลอ/หยุด หรือ
-BT สั่ง replan อ้อม แล้วพอ walker เดินพ้นไป costmap เคลียร์จุดเดิม (clearing จาก scan) → หุ่นกลับไป
-วิ่งเส้นทางปกติต่อจนถึง goal เดิมที่ตั้งไว้ (ไม่ต้องตั้ง goal ใหม่) — เกิดซ้ำทุกรอบที่ walker เดินตัดผ่าน
+What you should see: at first the robot drives straight to the goal along the original path; when `/scan` sees the walker step into the way,
+the local/global costmaps update immediately (marking where the walker is at that moment as an obstacle) → the robot slows/stops, or
+the BT replans around it; once the walker has passed, the costmap clears that spot (clearing from the scan) → the robot goes back to
+its normal path and continues to the original goal (no new goal needed) — this repeats every time the walker crosses
 
-**หมายเหตุ:** link ของ `walker` ตั้งเป็น `kinematic` แล้ว (แก้ปัญหาเดิมที่มันล้มคว่ำตอนสั่งหยุดกะทันหัน
-เพราะทรงสูงบาง เป็น dynamic rigid body เต็มรูปแบบ) ถ้าเพิ่งอัปเดตไฟล์ต้อง `colcon build` ใหม่ก่อน
+**Note:** the `walker` link is now `kinematic` (fixes the old problem of it toppling over when stopped suddenly,
+because it's tall and thin and was a full dynamic rigid body); if you just updated the file, run `colcon build` again first
 
 ---
 
-## 10. Nav2 + มอเตอร์จริงตามไปด้วย (เสริม — ต่อฮาร์ดแวร์จริงเข้ากับ Nav2 ที่ทดสอบผ่านแล้ว)
+## 10. Nav2 + real motors following along (extra — connecting real hardware to the already-tested Nav2)
 
-sketch: `firmware/relay_motor_mega_4wd/` · usbipd attach ก่อน
+sketch: `firmware/relay_motor_mega_4wd/` · usbipd attach first
 
 **PowerShell** `usbipd list` → `usbipd attach --wsl --busid <X>`
 **WSL 1** `ros2 launch humanoi_description sim.launch.py world:=room rviz:=true`
@@ -189,21 +189,21 @@ sketch: `firmware/relay_motor_mega_4wd/` · usbipd attach ก่อน
 **WSL 3** `ros2 run humanoi_base relay_bridge --ros-args -p port:=/dev/ttyACM0 -p protocol:=mecanum4`
 RViz: Fixed Frame → `map` → **2D Goal Pose**
 
-Nav2 → `/cmd_vel` → ทั้งหุ่นใน Gazebo และ 4 มอเตอร์จริง (ยกล้อลอยพื้น!)
+Nav2 → `/cmd_vel` → both the robot in Gazebo and the 4 real motors (lift the wheels off the floor!)
 
 ---
 
-## ปุ่มคีย์บอร์ด
+## Keyboard keys
 
-`w`/`s` หน้า-หลัง · `a`/`d` สไลด์ซ้าย-ขวา · `q`/`e` หมุน · `space` หยุด · `z`/`c` ปรับความเร็ว
+`w`/`s` forward-back · `a`/`d` strafe left-right · `q`/`e` rotate · `space` stop · `z`/`c` adjust speed
 
-## แก้ปัญหาเร็ว
+## Quick troubleshooting
 
-| อาการ | แก้ |
+| Symptom | Fix |
 |---|---|
-| `Package not found` | ยังไม่ `source install/setup.bash` |
-| `/dev/ttyACM0` permission denied | `sudo usermod -aG dialout $USER` แล้ว `wsl --shutdown` เปิดใหม่ |
-| relay ติดหมดตอน idle | `RELAY_ACTIVE_LOW = true` ใน sketch |
-| อัปโหลด sketch ไม่ได้ | `usbipd detach --busid 1-8` คืนพอร์ตให้ Windows ก่อน |
-| หลัง `wsl --shutdown` | ต้อง `usbipd attach` ใหม่ |
-| กด Reset ใน Gazebo แล้วหุ่นหาย | ปกติ — หุ่นถูก spawn ทีหลัง (ไม่ได้อยู่ใน world sdf) Reset จะลบทิ้ง สั่ง `ros2 run ros_gz_sim create -topic robot_description -name humanoi -z 0.0` เพื่อ spawn กลับ (ไม่ต้อง relaunch) แล้วตั้ง 2D Pose Estimate ใหม่ |
+| `Package not found` | You haven't run `source install/setup.bash` |
+| `/dev/ttyACM0` permission denied | `sudo usermod -aG dialout $USER`, then `wsl --shutdown` and reopen |
+| All relays on while idle | `RELAY_ACTIVE_LOW = true` in the sketch |
+| Can't upload the sketch | `usbipd detach --busid 1-8` to give the port back to Windows first |
+| After `wsl --shutdown` | Run `usbipd attach` again |
+| Robot disappears after pressing Reset in Gazebo | Normal — the robot is spawned afterwards (it's not in the world sdf), so Reset deletes it. Run `ros2 run ros_gz_sim create -topic robot_description -name humanoi -z 0.0` to spawn it back (no relaunch needed), then set 2D Pose Estimate again |

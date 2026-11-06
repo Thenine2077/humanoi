@@ -1,53 +1,53 @@
 #!/usr/bin/env python3
-"""สะพาน /cmd_vel -> USB serial -> Arduino MEGA (relay H-bridge)
+"""Bridge /cmd_vel -> USB serial -> Arduino MEGA (relay H-bridge)
 
-รับ geometry_msgs/Twist ที่ /cmd_vel แล้วส่งคำสั่งตัวอักษรไป Arduino
-รองรับ 2 โปรโตคอล (พารามิเตอร์ `protocol`):
+Takes geometry_msgs/Twist on /cmd_vel and sends text commands to the Arduino
+Supports 2 protocols (parameter `protocol`):
 
-  single   : มอเตอร์เดียว — ใช้แค่ linear.x -> 'F' / 'B' / 'S'
-             (คู่กับ firmware/relay_motor_mega/)
+  single   : one motor — uses only linear.x -> 'F' / 'B' / 'S'
+             (pairs with firmware/relay_motor_mega/)
 
-  mecanum4 : 4 ล้อ — ทำ mecanum mixing จาก (linear.x, linear.y, angular.z)
-             ได้ความเร็วเป้าหมายต่อล้อ แล้วส่ง "เครื่องหมาย" ของแต่ละล้อ
-             เป็น  "W f f f f"  (ลำดับ FL FR RL RR, f = F|B|S)
-             ความเร็วจริงตั้งด้วยลูกบิด PWM governor (บริดจ์คุมแค่ทิศ)
-             (คู่กับ firmware/relay_motor_mega_4wd/)
+  mecanum4 : 4 wheels — mecanum mixing from (linear.x, linear.y, angular.z)
+             gives a target speed per wheel, then sends each wheel's "sign"
+             as  "W f f f f"  (order FL FR RL RR, f = F|B|S)
+             the real speed is set with the PWM governor knob (the bridge only controls direction)
+             (pairs with firmware/relay_motor_mega_4wd/)
 
-ส่งซ้ำที่ cmd_rate Hz เป็น heartbeat ให้ watchdog ฝั่ง Arduino
-ไม่มี /cmd_vel เกิน cmd_timeout วินาที -> บังคับหยุด
-อ่านบรรทัดที่ Arduino ตอบ (READY/STATE/WARN/OK) -> log + republish /motor_state
+Re-sends at cmd_rate Hz as a heartbeat for the watchdog on the Arduino side
+No /cmd_vel for more than cmd_timeout seconds -> forced stop
+Reads the lines the Arduino replies with (READY/STATE/WARN/OK) -> log + republish /motor_state
 
-encoder (firmware/humanoi_base_mega ส่ง "ENC t c1 c2 c3 c4 e1 e2 e3 e4" ทุก ~50 ms):
-  /wheel_states  sensor_msgs/JointState  มุมล้อ (rad) + ความเร็ว (rad/s) ชื่อตาม URDF front_left_wheel_joint ...
-  /wheel_odom    nav_msgs/Odometry       odometry จากล้อ (mecanum) — TF odom->base ปิดไว้ (rf2o ใช้อยู่)
-  /encoder_raw   std_msgs/Int64MultiArray [t_ms, c1..c4, e1..e4] ค่าดิบตามขา E1-E4 (arm wheel-check ใช้)
-/wheel_cmd (std_msgs/String "W F S S S") สั่งทิศ 4 ล้อตรงๆ ข้าม mixing — ไว้จูน/เช็กล้อ (ชนะ /cmd_vel
-  ตอนที่ยังส่งมาไม่เกิน cmd_timeout)
+encoders (firmware/humanoi_base_mega sends "ENC t c1 c2 c3 c4 e1 e2 e3 e4" every ~50 ms):
+  /wheel_states  sensor_msgs/JointState  wheel angle (rad) + velocity (rad/s), names per URDF front_left_wheel_joint ...
+  /wheel_odom    nav_msgs/Odometry       wheel odometry (mecanum) — TF odom->base is off (rf2o provides it)
+  /encoder_raw   std_msgs/Int64MultiArray [t_ms, c1..c4, e1..e4] raw values per pin E1-E4 (used by arm wheel-check)
+/wheel_cmd (std_msgs/String "W F S S S") sets the 4 wheel directions directly, skipping mixing — for tuning/checking wheels (beats /cmd_vel
+  while it keeps arriving within cmd_timeout)
 
-กันชน lidar (mecanum4, guard.enabled — ดู guard.py): ฟัง /scan คิดว่าทิศไหนมีของขวาง แล้วส่ง "G <บิต>" ให้ Mega
-  ทุกรอบพร้อมคำสั่งล้อ — Mega ไม่ขับไปทิศนั้นทั้งตอนรีโมทและ ROS คุม · ไม่มี /scan = ห้ามทุกทิศ
-  /base_guard (std_msgs/UInt8) บิตที่ห้ามตอนนี้ · guard.enabled false = ส่ง "G OFF" (Mega ไม่กัน)
+lidar guard (mecanum4, guard.enabled — see guard.py): listens to /scan, works out which directions are blocked, then sends "G <bits>" to the Mega
+  every cycle along with the wheel command — Mega won't drive that way under RC remote or ROS control · no /scan = all directions blocked
+  /base_guard (std_msgs/UInt8) currently blocked bits · guard.enabled false = sends "G OFF" (Mega doesn't guard)
 
-พารามิเตอร์
-  port            (str)   /dev/ttyACM0   ("none" = dry-run ไม่เปิด serial ทดสอบ mixing)
+Parameters
+  port            (str)   /dev/ttyACM0   ("none" = dry-run, serial not opened, to test mixing)
   baudrate        (int)   115200
   protocol        (str)   mecanum4 | single
   cmd_rate        (float) 20.0    Hz
   cmd_timeout     (float) 0.5     s
-  linear_deadband (float) 0.03    m/s   (โหมด single)
-  wheel_deadband  (float) 0.05    rad/s (โหมด mecanum4 — ต่ำกว่านี้ถือว่าล้อหยุด)
-  wheel_radius    (float) 0.0725  m     ล้อ Ø14.5 cm
-  track           (float) 0.385   m     กลางล้อซ้าย-ขวา
-  wheelbase       (float) 0.385   m     เพลาหน้า-หลัง
+  linear_deadband (float) 0.03    m/s   (single mode)
+  wheel_deadband  (float) 0.05    rad/s (mecanum4 mode — below this the wheel counts as stopped)
+  wheel_radius    (float) 0.0725  m     wheel Ø14.5 cm
+  track           (float) 0.385   m     left-right wheel centres
+  wheelbase       (float) 0.385   m     front-rear axles
   reopen_period   (float) 2.0     s
-  counts_per_rev  (float) 1440.0  ค่านับต่อรอบ "ล้อ" (360 P/R x4 = 1440 ถ้า encoder หมุนรอบเดียวกับล้อ)
-  encoder_map     (int[]) [0, 1, 2, 3]  ล้อ FL FR RL RR ใช้ encoder ตัวไหน (0 = E1 ... 3 = E4)
-  encoder_signs   (int[]) [1, 1, 1, 1]  1 / -1 ให้ล้อเดินหน้า = ค่าบวก
+  counts_per_rev  (float) 1440.0  counts per "wheel" rev (360 P/R x4 = 1440 if the encoder turns once per wheel turn)
+  encoder_map     (int[]) [0, 1, 2, 3]  which encoder each wheel FL FR RL RR uses (0 = E1 ... 3 = E4)
+  encoder_signs   (int[]) [1, 1, 1, 1]  1 / -1 so that wheel forward = positive
   odom_frame / base_frame (str) odom / base_footprint
-  publish_odom_tf (bool)  false   true = ส่ง TF odom->base_frame จากล้อ (อย่าเปิดคู่กับ rf2o)
-  guard.*                 กันชน lidar — ค่าและความหมายดู guard.DEFAULTS
+  publish_odom_tf (bool)  false   true = publish TF odom->base_frame from the wheels (don't enable together with rf2o)
+  guard.*                 lidar guard — values and meanings in guard.DEFAULTS
 
-ไม่มี pyserial / เปิดพอร์ตไม่ได้ = log warn แต่โหนดยังรันต่อ (ดูคำสั่งที่ /motor_command)
+No pyserial / port won't open = log warn, but the node keeps running (see the commands on /motor_command)
 """
 import math
 import re
@@ -71,9 +71,9 @@ except ImportError:
 
 WHEEL_NAMES = ("FL", "FR", "RL", "RR")
 WHEEL_JOINTS = ("front_left_wheel_joint", "front_right_wheel_joint",
-                "rear_left_wheel_joint", "rear_right_wheel_joint")  # ชื่อเดียวกับ mecanum_base.urdf.xacro
+                "rear_left_wheel_joint", "rear_right_wheel_joint")  # same names as mecanum_base.urdf.xacro
 WHEEL_CMD = re.compile(r"^W\s*([FBS])\s*([FBS])\s*([FBS])\s*([FBS])$")
-ENC_GAP = 0.5  # s — ค่านับสองครั้งห่างกันเกินนี้ (Mega รีเซ็ต/สายหลุด) ไม่คิดความเร็ว
+ENC_GAP = 0.5  # s — two counts further apart than this (Mega reset/cable loose) = no velocity computed
 
 
 def sign_cmd(v, deadband):
@@ -107,7 +107,7 @@ class RelayBridge(Node):
         guard_cfg = {k: self.declare_parameter("guard." + k, v).value for k, v in GUARD_DEFAULTS.items()}
 
         self.port = str(self.get_parameter("port").value).strip()
-        # ค่าเหล่านี้ = โหมด dry-run (ไม่เปิด serial) สำหรับทดสอบ mixing ฝั่ง ROS
+        # these values = dry-run mode (serial not opened) for testing mixing on the ROS side
         if self.port.lower() in ("", "none", "null", "-", "/dev/null"):
             self.port = ""
         self.baud = int(self.get_parameter("baudrate").value)
@@ -124,18 +124,18 @@ class RelayBridge(Node):
         self.enc_map = [int(v) for v in self.get_parameter("encoder_map").value]
         self.enc_signs = [1 if int(v) >= 0 else -1 for v in self.get_parameter("encoder_signs").value]
         if sorted(self.enc_map) != [0, 1, 2, 3] or len(self.enc_signs) != 4:
-            self.get_logger().error(f"encoder_map {self.enc_map} / encoder_signs {self.enc_signs} ไม่ถูก "
-                                    "-> ใช้ [0,1,2,3] / [1,1,1,1]")
+            self.get_logger().error(f"encoder_map {self.enc_map} / encoder_signs {self.enc_signs} invalid "
+                                    "-> using [0,1,2,3] / [1,1,1,1]")
             self.enc_map, self.enc_signs = [0, 1, 2, 3], [1, 1, 1, 1]
         self.odom_frame = str(self.get_parameter("odom_frame").value)
         self.base_frame = str(self.get_parameter("base_frame").value)
         self.odom_tf = bool(self.get_parameter("publish_odom_tf").value)
 
         if self.protocol not in ("mecanum4", "single"):
-            self.get_logger().warn(f"protocol '{self.protocol}' ไม่รู้จัก -> ใช้ mecanum4")
+            self.get_logger().warn(f"protocol '{self.protocol}' unknown -> using mecanum4")
             self.protocol = "mecanum4"
 
-        # (lx + ly) สำหรับสูตร mecanum
+        # (lx + ly) for the mecanum formula
         self.geom = (self.track + self.wheelbase) / 2.0
 
         self.stop_line = "S" if self.protocol == "single" else "W S S S S"
@@ -145,7 +145,7 @@ class RelayBridge(Node):
         self.ser = None
         self.wheel_cmd_line = self.stop_line
         self.last_wheel_cmd_t = -1e9
-        self.prev_enc = None          # (t_ms ของ Mega, มุมล้อ rad 4 ค่า)
+        self.prev_enc = None          # (Mega t_ms, 4 wheel angles in rad)
         self.x = self.y = self.yaw = 0.0
 
         self.sub = self.create_subscription(Twist, "cmd_vel", self.on_cmd_vel, 10)
@@ -164,34 +164,34 @@ class RelayBridge(Node):
             self.guard_pub = self.create_publisher(UInt8, "base_guard", 10)
             if guard_cfg["enabled"]:
                 self.guard = LidarGuard(self, self.base_frame, guard_cfg)
-                self.get_logger().info(f"กันชน lidar เปิด: Mega ไม่ขับเข้าหาของใกล้กว่า {guard_cfg['stop_dist']:.2f} m "
-                                       f"(ทั้งรีโมทและ ROS) — ไม่มี {guard_cfg['scan_topic']} = ห้ามทุกทิศ")
+                self.get_logger().info(f"lidar guard on: Mega won't drive toward obstacles closer than {guard_cfg['stop_dist']:.2f} m "
+                                       f"(RC remote and ROS alike) — no {guard_cfg['scan_topic']} = all directions blocked")
             else:
-                self.get_logger().warn("กันชน lidar ปิด (guard.enabled false) — รีโมทและ ROS วิ่งชนของได้")
+                self.get_logger().warn("lidar guard OFF (guard.enabled false) — RC remote and ROS can drive into obstacles")
 
         self._open_serial()
         self.timer = self.create_timer(1.0 / rate, self.tick)
         self.get_logger().info(
-            f"relay_bridge พร้อม — protocol={self.protocol} port={self.port} "
+            f"relay_bridge ready — protocol={self.protocol} port={self.port} "
             f"baud={self.baud} rate={rate:.0f}Hz timeout={self.cmd_timeout:.1f}s"
         )
 
     # ---------------------------------------------------------------
     def _open_serial(self):
         if not self.port:
-            self.get_logger().info("dry-run: port='' -> ไม่เปิด serial (ดูคำสั่งที่ /motor_command)")
+            self.get_logger().info("dry-run: port='' -> serial not opened (see the commands on /motor_command)")
             return
         if serial is None:
-            self.get_logger().error("ไม่พบ pyserial -> sudo apt install python3-serial")
+            self.get_logger().error("pyserial not found -> sudo apt install python3-serial")
             return
         try:
             self.ser = serial.Serial(self.port, self.baud, timeout=0.02)
-            time.sleep(2.0)  # Arduino auto-reset ตอนเปิดพอร์ต
+            time.sleep(2.0)  # Arduino auto-resets when the port opens
             self.ser.reset_input_buffer()
-            self.get_logger().info(f"เปิดพอร์ต {self.port} สำเร็จ")
+            self.get_logger().info(f"opened port {self.port}")
         except Exception as e:  # noqa: BLE001
             self.ser = None
-            self.get_logger().warn(f"เปิดพอร์ต {self.port} ไม่ได้: {e}")
+            self.get_logger().warn(f"can't open port {self.port}: {e}")
 
     def _maybe_reopen(self, now):
         if self.ser is not None or serial is None or not self.port:
@@ -202,7 +202,7 @@ class RelayBridge(Node):
 
     # ---------------------------------------------------------------
     def _mecanum_wheels(self, vx, vy, wz):
-        """twist ตัวถัง -> ความเร็วเชิงมุมเป้าหมายของ 4 ล้อ (rad/s) : FL FR RL RR"""
+        """Body twist -> target angular speed of the 4 wheels (rad/s) : FL FR RL RR"""
         k = self.geom
         return (
             (vx - vy - k * wz) / self.r,  # FL
@@ -227,7 +227,7 @@ class RelayBridge(Node):
     def on_wheel_cmd(self, msg: String):
         m = WHEEL_CMD.match(msg.data.strip().upper())
         if not m or self.protocol != "mecanum4":
-            self.get_logger().warn(f"wheel_cmd '{msg.data}' ไม่ถูก (ใช้ \"W F S S S\" ลำดับ FL FR RL RR)",
+            self.get_logger().warn(f"wheel_cmd '{msg.data}' invalid (use \"W F S S S\", order FL FR RL RR)",
                                    throttle_duration_sec=2.0)
             return
         self.wheel_cmd_line = "W " + " ".join(m.groups())
@@ -239,9 +239,9 @@ class RelayBridge(Node):
         self._maybe_reopen(now)
 
         line = self.last_line
-        if now - self.last_cmd_vel_t > self.cmd_timeout:  # teleop ตาย / ไม่มีคนสั่ง
+        if now - self.last_cmd_vel_t > self.cmd_timeout:  # teleop dead / nobody commanding
             line = self.stop_line
-        if now - self.last_wheel_cmd_t <= self.cmd_timeout:  # สั่งล้อตรงๆ (จูน/เช็กล้อ) ชนะ /cmd_vel
+        if now - self.last_wheel_cmd_t <= self.cmd_timeout:  # direct wheel command (tuning/checking wheels) beats /cmd_vel
             line = self.wheel_cmd_line
 
         self.cmd_pub.publish(String(data=line))
@@ -250,7 +250,7 @@ class RelayBridge(Node):
         self._read_lines()
 
     def _send_guard(self, now):
-        """บอก Mega ทุกรอบว่าทิศไหนห้าม ("G <บิต>") — Mega ไม่ได้ยินเกิน 0.5 วิ = ห้ามทุกทิศเอง"""
+        """Tell the Mega every cycle which directions are blocked ("G <bits>") — Mega hears nothing for 0.5 s = blocks all directions itself"""
         if self.protocol != "mecanum4":
             return
         if self.guard is None:
@@ -263,11 +263,11 @@ class RelayBridge(Node):
             return
         self.guard_mask = mask
         if not fresh:
-            self.get_logger().warn("กันชน: ไม่มีค่า lidar — Mega ห้ามล้อทุกทิศ (เปิด arm lidar หรือ arm base noguard)")
+            self.get_logger().warn("guard: no lidar data — Mega blocks all wheel directions (start arm lidar, or arm base noguard)")
         elif mask:
-            self.get_logger().info(f"กันชน: ห้าม {mask_text(mask)} (F หน้า B หลัง L ซ้าย R ขวา T หมุน)")
+            self.get_logger().info(f"guard: blocked {mask_text(mask)} (F forward B back L left R right T turn)")
         else:
-            self.get_logger().info("กันชน: โล่งทุกทิศ")
+            self.get_logger().info("guard: all directions clear")
 
     def _write(self, line: str):
         if self.ser is None:
@@ -275,7 +275,7 @@ class RelayBridge(Node):
         try:
             self.ser.write((line + "\n").encode("ascii"))
         except Exception as e:  # noqa: BLE001
-            self.get_logger().warn(f"เขียน serial ไม่สำเร็จ: {e}")
+            self.get_logger().warn(f"serial write failed: {e}")
             self._close()
 
     def _read_lines(self):
@@ -286,11 +286,11 @@ class RelayBridge(Node):
                 line = self.ser.readline().decode("ascii", "ignore").strip()
                 if not line:
                     continue
-                if line.startswith("ENC "):  # ~20 ครั้ง/วิ — ไม่ส่งต่อ /motor_state
+                if line.startswith("ENC "):  # ~20 times/s — not forwarded to /motor_state
                     self.on_encoders(line)
                     continue
                 if line.startswith("READY"):
-                    self.prev_enc = None  # Mega รีเซ็ต ค่านับเริ่ม 0 ใหม่
+                    self.prev_enc = None  # Mega reset, counts start from 0 again
                     self._check_enc_mode(line)
                 self.state_pub.publish(String(data=line))
                 if line.startswith("WARN") or line == "GUARD:LOST":
@@ -300,19 +300,19 @@ class RelayBridge(Node):
                 else:
                     self.get_logger().debug(f"[MEGA] {line}")
         except Exception as e:  # noqa: BLE001
-            self.get_logger().warn(f"อ่าน serial ไม่สำเร็จ: {e}")
+            self.get_logger().warn(f"serial read failed: {e}")
             self._close()
 
     def _check_enc_mode(self, line):
-        """เตือนถ้าวิธีนับของเฟิร์มแวร์ไม่เข้ากับ counts_per_rev (สมมติ encoder ต่อแกนล้อตรง)"""
+        """Warn if the firmware's counting mode doesn't match counts_per_rev (assumes the encoder is directly on the wheel shaft)"""
         m = re.search(r"enc=(\w+)", line)
         if not m:
             return
         per_rev = {"x4": 1440.0, "x2": 720.0, "a2": 720.0}.get(m.group(1))
         if per_rev and self.cpr in (720.0, 1440.0) and self.cpr != per_rev:
-            self.get_logger().warn(f"Mega นับ encoder แบบ enc={m.group(1)} ({per_rev:.0f} ต่อรอบ encoder) แต่ "
-                                   f"counts_per_rev = {self.cpr:.0f} — ระยะ/ความเร็วจะผิด {per_rev / self.cpr:.1f} เท่า "
-                                   "แก้ใน config/base.yaml")
+            self.get_logger().warn(f"Mega counts encoders with enc={m.group(1)} ({per_rev:.0f} per encoder rev) but "
+                                   f"counts_per_rev = {self.cpr:.0f} — distance/speed will be off by {per_rev / self.cpr:.1f}x; "
+                                   "fix it in config/base.yaml")
 
     # ---------------------------------------------------------------
     def on_encoders(self, line: str):
@@ -346,7 +346,7 @@ class RelayBridge(Node):
         self._publish_odom(stamp, self._body_twist(vel))
 
     def _body_twist(self, w):
-        """ความเร็วล้อ (rad/s) FL FR RL RR -> (vx, vy, wz) ตัวถัง — ย้อนสูตร _mecanum_wheels"""
+        """Wheel speeds (rad/s) FL FR RL RR -> body (vx, vy, wz) — inverse of _mecanum_wheels"""
         r, k = self.r, self.geom
         vx = r / 4.0 * (w[0] + w[1] + w[2] + w[3])
         vy = r / 4.0 * (-w[0] + w[1] + w[2] - w[3])
@@ -371,7 +371,7 @@ class RelayBridge(Node):
         od.pose.pose.orientation.z = qz
         od.pose.pose.orientation.w = qw
         od.twist.twist.linear.x, od.twist.twist.linear.y, od.twist.twist.angular.z = twist
-        # ล้อ mecanum ลื่นตอนสไลด์/หมุน — ค่าประมาณคร่าวๆ ให้ EKF (robot_localization) รู้ว่าเชื่อได้แค่ไหน
+        # mecanum wheels slip when strafing/turning — rough values so the EKF (robot_localization) knows how much to trust them
         for i, v in zip((0, 7, 35), (0.05, 0.05, 0.1)):
             od.pose.covariance[i] = v
         for i, v in zip((0, 7, 35), (0.02, 0.05, 0.1)):

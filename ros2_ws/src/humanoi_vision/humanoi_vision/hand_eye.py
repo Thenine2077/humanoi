@@ -1,9 +1,9 @@
-"""คณิตของ hand-eye calibration แบบกล้องอยู่กับที่ (eye-to-hand) จากจุด 3D — ไม่พึ่ง ROS (ทดสอบบน PC ได้)
+"""Math for hand-eye calibration with a fixed camera (eye-to-hand) from 3D points — no ROS needed (testable on a PC)
 
-ป้ายติดอยู่ที่มือ ตำแหน่งป้ายในเฟรมฐานแขน = R_i m + t_i
-  (R_i, t_i = ท่าของ link ปลายแขนจาก TF · m = ป้ายอยู่ตรงไหนบนมือ ในเฟรมปลายแขน — ไม่ต้องรู้ล่วงหน้า)
-กล้องวัดตำแหน่งป้ายได้ p_i (เฟรมกล้อง) -> หา R, t (เฟรมกล้อง -> ฐานแขน) และ m ที่ทำให้
-  R p_i + t ใกล้ R_i m + t_i ที่สุด (least squares)
+The marker is attached to the hand; marker position in the arm base frame = R_i m + t_i
+  (R_i, t_i = pose of the arm tip link from TF · m = where the marker sits on the hand, in the arm tip frame — not needed in advance)
+The camera measures the marker position p_i (camera frame) -> find R, t (camera frame -> arm base) and m that make
+  R p_i + t as close as possible to R_i m + t_i (least squares)
 """
 import numpy as np
 
@@ -13,7 +13,7 @@ def skew(v):
 
 
 def exp_so3(w):
-    """เวกเตอร์หมุน -> เมทริกซ์หมุน (Rodrigues)"""
+    """Rotation vector -> rotation matrix (Rodrigues)"""
     th = np.linalg.norm(w)
     if th < 1e-12:
         return np.eye(3) + skew(w)
@@ -22,7 +22,7 @@ def exp_so3(w):
 
 
 def kabsch(P, Q):
-    """R, t ที่ทำให้ R P + t ใกล้ Q ที่สุด (P, Q: Nx3)"""
+    """R, t that make R P + t as close as possible to Q (P, Q: Nx3)"""
     cp, cq = P.mean(0), Q.mean(0)
     U, _, Vt = np.linalg.svd((P - cp).T @ (Q - cq))
     R = Vt.T @ np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]) @ U.T
@@ -34,7 +34,7 @@ def marker_in_base(Rs, ts, m):
 
 
 def _linear_guess(P, Rs, ts):
-    """เดาเริ่มแบบเชิงเส้น: ให้ R เป็นเมทริกซ์อิสระ 9 ค่า + t + m (15 ตัวแปร) แล้วค่อยบังคับ R ให้เป็นการหมุนจริง"""
+    """Linear initial guess: treat R as a free 9-value matrix + t + m (15 unknowns), then force R to be a true rotation"""
     n = len(P)
     A = np.zeros((3 * n, 15))
     for i in range(n):
@@ -49,7 +49,7 @@ def _linear_guess(P, Rs, ts):
 
 
 def _refine(R, m, P, Rs, ts, iters=100):
-    """Gauss-Newton บน (หมุน 3, เลื่อน 3, ตำแหน่งป้าย 3)"""
+    """Gauss-Newton over (rotation 3, translation 3, marker position 3)"""
     R, t = kabsch(P, marker_in_base(Rs, ts, m))
     n = len(P)
     for _ in range(iters):
@@ -69,11 +69,11 @@ def _refine(R, m, P, Rs, ts, iters=100):
 
 
 def solve(P, Rs, ts):
-    """P: ป้ายในเฟรมกล้อง (Nx3) · Rs, ts: ท่าปลายแขนในเฟรมฐาน (Nx3x3, Nx3)
-    คืน R, t (กล้อง -> ฐาน: X_ฐาน = R X_กล้อง + t), m (ป้ายในเฟรมปลายแขน), ระยะคลาดของแต่ละท่า (m)"""
+    """P: marker in the camera frame (Nx3) · Rs, ts: arm tip poses in the base frame (Nx3x3, Nx3)
+    Returns R, t (camera -> base: X_base = R X_camera + t), m (marker in the arm tip frame), error of each pose (m)"""
     P, Rs, ts = np.asarray(P, float), np.asarray(Rs, float), np.asarray(ts, float)
     best = None
-    # เริ่มสองแบบ (เชิงเส้น / ถือว่าป้ายอยู่ที่ปลายแขนพอดี) เอาอันที่คลาดน้อยกว่า — กันติดค่าต่ำสุดเฉพาะที่
+    # Two starts (linear / assume the marker is exactly at the arm tip), keep the one with less error — avoids local minima
     for R0, m0 in (_linear_guess(P, Rs, ts), (None, np.zeros(3))):
         if R0 is None:
             R0, _ = kabsch(P, ts)
@@ -84,8 +84,8 @@ def solve(P, Rs, ts):
 
 
 def spread(Rs, ts):
-    """ความหลากหลายของท่า: (ช่วงตำแหน่งแคบสุดตามแกนหลัก m, มุมข้อมือต่างกันมากสุด องศา)
-    ตำแหน่งแบนเป็นเส้น -> หมุนกล้องไม่ออก · ข้อมือแทบไม่หมุน -> หาตำแหน่งป้ายบนมือไม่ได้"""
+    """Pose variety: (narrowest position spread along the principal axes m, largest wrist angle difference deg)
+    Positions all on a line -> camera rotation can't be solved · wrist barely rotates -> marker position on the hand can't be found"""
     ts = np.asarray(ts, float)
     ev = np.linalg.eigvalsh(np.cov(ts.T)) if len(ts) > 2 else np.zeros(3)
     ang = max((np.degrees(np.arccos(np.clip((np.trace(a.T @ b) - 1) / 2, -1, 1)))
@@ -94,7 +94,7 @@ def spread(Rs, ts):
 
 
 def mat_to_quat(R):
-    """เมทริกซ์หมุน -> (x, y, z, w)"""
+    """Rotation matrix -> (x, y, z, w)"""
     w = np.sqrt(max(0.0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
     x = np.sqrt(max(0.0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2
     y = np.sqrt(max(0.0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2

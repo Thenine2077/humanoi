@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""tray_detector — หาตำแหน่งกล่อง (ถาด) จากป้าย ArUco ที่แปะกลางพื้นกล่อง ด้วยภาพสีอย่างเดียว (PnP)
+"""tray_detector — finds the tray position from an ArUco marker stuck in the middle of the tray floor, colour image only (PnP)
 
-  ros2 launch humanoi_vision tray.launch.py            # กล้อง + TF ฐานแขน -> กล้อง (ผล hand-eye) + โหนดนี้
-  Foxglove: Image panel -> /tray/image/compressed (กรอบป้าย + แกน + ระยะ) · 3D panel -> TF tray_marker
+  ros2 launch humanoi_vision tray.launch.py            # camera + TF arm base -> camera (hand-eye result) + this node
+  Foxglove: Image panel -> /tray/image/compressed (marker outline + axes + distance) · 3D panel -> TF tray_marker
 
-ป้าย: docs/calibration/aruco_tray_id1_120mm.pdf (4x4_50 id 1 ด้านดำ 120 mm) — พิมพ์ขนาดจริงแล้ววัด
-ไม่ใช้ depth: กล่องอยู่ใกล้กล้องกว่าระยะต่ำสุดของ Astra (~0.6 m) แต่ PnP ใช้ได้ทุกระยะ
+Marker: docs/calibration/aruco_tray_id1_120mm.pdf (4x4_50 id 1, 120 mm black square) — print at actual size, then measure
+No depth: the tray is closer to the camera than the Astra's minimum range (~0.6 m), but PnP works at any distance
 
-ต่อเฟรม: หาป้าย -> solvePnP -> เก็บไว้ช่วง window วินาที -> ตัดเฟรมกระโดด -> เฉลี่ย
-นิ่ง (เฟรมพอ + แกว่งไม่เกิน max_spread_mm + ป้ายไม่เอียงหนีกล้องเกิน) = ส่งตำแหน่ง
+Per frame: find marker -> solvePnP -> keep for `window` seconds -> drop jumping frames -> average
+Stable (enough frames + spread within max_spread_mm + marker not tilted too far from the camera) = publish the position
 
-หัวข้อ
-  /tray/pose      (pub, PoseStamped)  ป้ายในเฟรมกล้อง (camera_color_optical_frame) — เฉพาะตอนนิ่ง
-  /tray/pose_arm  (pub, PoseStamped)  ป้ายในเฟรมฐานแขน (target_frame) — ต้องมี TF จากผล hand-eye
+Topics
+  /tray/pose      (pub, PoseStamped)  marker in the camera frame (camera_color_optical_frame) — only when stable
+  /tray/pose_arm  (pub, PoseStamped)  marker in the arm base frame (target_frame) — needs the TF from the hand-eye result
   /tray/status    (pub, String)       ok | no_marker | unstable | tilted | no_camera_info
-  /tray/image/compressed (pub, CompressedImage)  ภาพไว้ตรวจ — วาดเฉพาะตอนมีคนดู
-  TF: <เฟรมกล้อง> -> tray_marker (ตอนนิ่ง)
+  /tray/image/compressed (pub, CompressedImage)  debug image — drawn only while someone is watching
+  TF: <camera frame> -> tray_marker (when stable)
 """
 import collections
 import threading
@@ -52,11 +52,11 @@ class TrayDetector(Node):
         self.declare_parameter("image_topic", "/camera/color/image_raw")
         self.declare_parameter("camera_info_topic", "/camera/color/camera_info")
         self.declare_parameter("marker_id", 1)
-        self.declare_parameter("marker_size", 0.120)       # เมตร ด้านสี่เหลี่ยมดำที่วัดจริงหลังพิมพ์
+        self.declare_parameter("marker_size", 0.120)       # metres, black square side measured after printing
         self.declare_parameter("target_frame", "left_base_link")
-        self.declare_parameter("window", 0.6)              # วินาที เฉลี่ยเฟรมช่วงนี้
+        self.declare_parameter("window", 0.6)              # seconds of frames to average
         self.declare_parameter("min_frames", 5)
-        self.declare_parameter("max_spread_mm", 4.0)       # แกว่งเกินนี้ = ยังไม่นิ่ง (กล่องขยับ / มองเฉียง)
+        self.declare_parameter("max_spread_mm", 4.0)       # spread above this = not stable yet (tray moving / oblique view)
         self.declare_parameter("max_tilt_deg", 65.0)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.marker_id, self.size = int(p("marker_id")), float(p("marker_size"))
@@ -67,7 +67,7 @@ class TrayDetector(Node):
         if hasattr(cv2.aruco, "ArucoDetector"):  # OpenCV >= 4.7
             det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
             self._detect = det.detectMarkers
-        else:                                    # OpenCV 4.6 ใน container
+        else:                                    # OpenCV 4.6 in the container
             dic = cv2.aruco.Dictionary_get(cv2.aruco.DICT_4X4_50)
             prm = cv2.aruco.DetectorParameters_create()
             prm.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
@@ -77,7 +77,7 @@ class TrayDetector(Node):
         self._lock = threading.Lock()
         self._frame = None
         self._new = threading.Event()
-        self._hist = collections.deque(maxlen=120)  # (เวลา, R, t)
+        self._hist = collections.deque(maxlen=120)  # (time, R, t)
         self._last_status = None
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -91,8 +91,8 @@ class TrayDetector(Node):
         self._running = True
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
-        self.get_logger().info(f"หาป้าย ArUco id {self.marker_id} ({self.size * 1000:.0f} mm) บนพื้นกล่อง · "
-                               f"ตำแหน่งเทียบ {self.target} ที่ /tray/pose_arm · ภาพ /tray/image/compressed")
+        self.get_logger().info(f"Looking for ArUco marker id {self.marker_id} ({self.size * 1000:.0f} mm) on the tray floor · "
+                               f"position vs {self.target} on /tray/pose_arm · image on /tray/image/compressed")
 
     def _on_info(self, msg):
         self._K = np.array(msg.k, np.float64).reshape(3, 3)
@@ -106,11 +106,11 @@ class TrayDetector(Node):
     def _status(self, text):
         self.status_pub.publish(String(data=text))
         if text != self._last_status:
-            self.get_logger().info(f"กล่อง: {text}")
+            self.get_logger().info(f"Tray: {text}")
             self._last_status = text
 
     def _to_target(self, frame, R, t):
-        """ป้ายในเฟรมกล้อง -> เฟรมฐานแขน ผ่าน TF (ผล hand-eye) หรือ None ถ้ายังไม่มี TF"""
+        """Marker in the camera frame -> arm base frame via TF (hand-eye result), or None if there is no TF yet"""
         try:
             tf = self.tf_buffer.lookup_transform(self.target, frame, Time())
         except TransformException:
@@ -165,7 +165,7 @@ class TrayDetector(Node):
                 self._draw(bgr, msg, [status.upper()] + lines, color)
 
     def _publish(self, msg, avg, R_now, t_now, lines):
-        """ส่งตำแหน่งเมื่อนิ่ง -> (สถานะ, สีข้อความ)"""
+        """Publish the position once stable -> (status, text colour)"""
         if not tray.facing_camera(R_now, t_now, self.max_tilt):
             return "tilted", (0, 0, 255)
         if avg is None:
@@ -195,7 +195,7 @@ class TrayDetector(Node):
 
     def _draw(self, bgr, msg, lines, color):
         h = 26 * len(lines) + 12
-        cv2.rectangle(bgr, (0, 0), (bgr.shape[1], h), (0, 0, 0), -1)  # พื้นทึบ (ขอบตัวหนังสือทำให้เพี้ยน)
+        cv2.rectangle(bgr, (0, 0), (bgr.shape[1], h), (0, 0, 0), -1)  # solid background (a text outline distorts it)
         for i, text in enumerate(lines):
             cv2.putText(bgr, text, (10, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         color if i == 0 else (255, 255, 255), 2, cv2.LINE_AA)
@@ -204,7 +204,7 @@ class TrayDetector(Node):
             self.img_pub.publish(CompressedImage(header=msg.header, format="jpeg", data=jpg.tobytes()))
 
     def destroy_node(self):
-        self._running = False  # หยุด thread ก่อน ไม่ให้ publish ตอนโหนดถูกทำลาย
+        self._running = False  # stop the thread first so it doesn't publish while the node is being destroyed
         self._new.set()
         self._thread.join(timeout=2.0)
         super().destroy_node()

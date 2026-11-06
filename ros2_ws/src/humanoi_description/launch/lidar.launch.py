@@ -1,21 +1,21 @@
-"""ไดรเวอร์ลิดาร์จริง LDROBOT STL-19P (ชุด Waveshare D500) สำหรับหุ่น Humanoi
+"""Driver for the real LDROBOT STL-19P lidar (Waveshare D500 kit) on the Humanoi robot
 
-  # ต่อเข้ากับหุ่น (มี robot_state_publisher รันอยู่แล้วจาก sim.launch.py / sim_with_arm.launch.py)
+  # attached to the robot (robot_state_publisher already running from sim.launch.py / sim_with_arm.launch.py)
   ros2 launch humanoi_description lidar.launch.py
 
-  # ทดสอบลิดาร์เดี่ยวๆ ไม่มีหุ่น — เพิ่ม static TF ให้ RViz มีเฟรมอ้างอิง
+  # test the lidar on its own, no robot — adds a static TF so RViz has a reference frame
   ros2 launch humanoi_description lidar.launch.py standalone:=true
 
-ต่างจาก ldlidar_ros2/launch/ld19.launch.py ของผู้ขาย 3 จุด (ไฟล์นั้นไม่ถูกแก้):
-  1. frame_id = "laser_link" ให้ตรงกับ mecanum_base.urdf.xacro ของเรา (ของผู้ขายใช้ "base_laser")
-  2. ไม่ publish static TF เวลาต่อกับหุ่นจริง — robot_state_publisher ให้ TF
-     base_footprint -> chassis_link -> laser_link อยู่แล้ว ถ้า publish ซ้ำจะชน
-  3. range_min = 0.03 ตามสเปกจริงของ STL-19P (ของผู้ขายตั้ง 0.02 ซึ่งต่ำกว่าสเปก)
+Differs from the vendor's ldlidar_ros2/launch/ld19.launch.py in 3 ways (that file is left untouched):
+  1. frame_id = "laser_link" to match our mecanum_base.urdf.xacro (the vendor uses "base_laser")
+  2. no static TF when attached to the real robot — robot_state_publisher already provides the TF
+     base_footprint -> chassis_link -> laser_link; publishing it again would conflict
+  3. range_min = 0.03 per the STL-19P's actual spec (the vendor sets 0.02, below spec)
 
-หมายเหตุ: STL-19P ใช้เฟรมโปรโตคอลและ baud เดียวกับ LD19 จึงใช้ product_name 'LDLiDAR_LD19'
-ยืนยันแล้วด้วยของจริง: 501 จุด/รอบ, 0.720°/จุด, 10.000 Hz, วัดได้ 89% ของจุดทั้งหมด
+Note: the STL-19P uses the same protocol frames and baud rate as the LD19, hence product_name 'LDLiDAR_LD19'
+Verified on hardware: 501 points/rev, 0.720°/point, 10.000 Hz, 89% of all points measured
 
-USB: ลิดาร์ใช้ชิป CP2102 -> /dev/ttyUSB0 ใน WSL ต้อง usbipd attach ก่อน (busid ของ 10c4:ea60)
+USB: the lidar uses a CP2102 chip -> /dev/ttyUSB0; on WSL, run usbipd attach first (busid of 10c4:ea60)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -23,16 +23,16 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-# ตำแหน่ง lidar บนฐานจริง: humanoi_base/config/lidar_mount.yaml (arm lidar-check บันทึกมุมให้)
+# lidar position on the real base: humanoi_base/config/lidar_mount.yaml (arm lidar-check records the angle)
 try:
     from humanoi_base import lidar_mount
     MOUNT = lidar_mount.load()
-except ImportError:  # ยังไม่ได้ build humanoi_base
+except ImportError:  # humanoi_base not built yet
     MOUNT = {"x": 0.175, "y": 0.0, "z": 0.235, "yaw": 0.0}
 
 
 def driver_and_mask(context):
-    """mask:=true -> ไดรเวอร์ส่ง <scan_topic>_raw แล้ว scan_mask (humanoi_base) ตัดจุดบนตัวหุ่นออก ส่งต่อเป็น <scan_topic>"""
+    """mask:=true -> the driver publishes <scan_topic>_raw, then scan_mask (humanoi_base) removes points on the robot body and republishes as <scan_topic>"""
     scan = LaunchConfiguration("scan_topic").perform(context)
     mask = LaunchConfiguration("mask").perform(context) == "true"
     raw = scan + "_raw" if mask else scan
@@ -49,9 +49,9 @@ def driver_and_mask(context):
             "port_name": LaunchConfiguration("port"),
             "serial_baudrate": 230400,
             "laser_scan_dir": True,
-            # ตัดช่วงมุมที่ลำแสงกวาดโดนตัวหุ่นเอง (แขน AR4 / ฝาบนฐาน) — ยังปิดไว้ก่อน
-            # เพราะยังไม่ได้วัดฐานจริงว่าจะติดลิดาร์ตรงไหน ถ้าไม่ตัด costmap ของ Nav2
-            # จะมองแขนตัวเองเป็นสิ่งกีดขวางถาวรแล้วหุ่นจะขยับไม่ได้เลย
+            # crop the angle range where the beam hits the robot itself (AR4 arms / base top plate) — off for now
+            # because where the lidar mounts on the real base hasn't been measured yet. Without cropping, Nav2's costmap
+            # sees the robot's own arms as permanent obstacles and the robot can't move at all
             "enable_angle_crop_func": LaunchConfiguration("angle_crop"),
             "angle_crop_min": LaunchConfiguration("angle_crop_min"),
             "angle_crop_max": LaunchConfiguration("angle_crop_max"),
@@ -61,7 +61,7 @@ def driver_and_mask(context):
     )
     if not mask:
         return [lidar]
-    # เสา/ของบนแผ่นฐานอยู่ในระนาบ lidar ห่าง 10-18 cm — จุดพวกนี้ไม่ขยับตามหุ่น ทำให้ rf2o คิดว่าหุ่นอยู่นิ่ง
+    # posts/objects on the base plate sit in the lidar plane 10-18 cm away — these points don't move with the robot, so rf2o thinks the robot is standing still
     return [lidar, Node(package="humanoi_base", executable="scan_mask", name="scan_mask", output="screen",
                         remappings=[("scan_raw", raw), ("scan", scan)],
                         parameters=[{k: float(LaunchConfiguration(k).perform(context))
@@ -69,7 +69,7 @@ def driver_and_mask(context):
 
 
 def generate_launch_description():
-    # หุ่นจริง (โมเดลแขนไม่มีฐาน) / ทดสอบลิดาร์เดี่ยวๆ ที่ไม่มี robot_state_publisher
+    # real robot (arm model without a base) / standalone lidar test with no robot_state_publisher
     standalone_tf = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
@@ -82,26 +82,26 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="/dev/ttyUSB0",
-                              description="พอร์ต serial ของลิดาร์ (CP2102)"),
+                              description="lidar serial port (CP2102)"),
         DeclareLaunchArgument("scan_topic", default_value="scan",
-                              description="topic ที่ส่งสแกนออก — ตอนป้อนหุ่นในซิมใช้ scan_real "
-                                          "แล้วให้ scan_restamp แปลงเวลาเป็น /scan"),
+                              description="output scan topic — when feeding the simulated robot use scan_real "
+                                          "and let scan_restamp restamp it onto /scan"),
         DeclareLaunchArgument("frame_id", default_value="laser_link",
-                              description="เฟรมของ /scan ต้องตรงกับ URDF"),
+                              description="frame of /scan, must match the URDF"),
         DeclareLaunchArgument("standalone", default_value="false", choices=["true", "false"],
-                              description="true = ทดสอบเดี่ยวๆ ไม่มีหุ่น จะ publish static TF ให้ด้วย"),
+                              description="true = standalone test with no robot, also publishes a static TF"),
         DeclareLaunchArgument("angle_crop", default_value="false", choices=["true", "false"],
-                              description="ตัดช่วงมุมที่กวาดโดนตัวหุ่นเองหรือไม่"),
+                              description="crop the angle range that sweeps over the robot itself"),
         DeclareLaunchArgument("angle_crop_min", default_value="135.0"),
         DeclareLaunchArgument("angle_crop_max", default_value="225.0"),
         DeclareLaunchArgument("mask", default_value="true", choices=["true", "false"],
-                              description="ตัดจุดที่ตกบนตัวหุ่นเอง (humanoi_base scan_mask)"),
+                              description="drop points that land on the robot itself (humanoi_base scan_mask)"),
         DeclareLaunchArgument("lidar_x", default_value=str(MOUNT["x"]),
-                              description="m กลางฐาน -> กลาง lidar (ค่าเริ่ม = humanoi_base/config/lidar_mount.yaml)"),
-        DeclareLaunchArgument("lidar_y", default_value=str(MOUNT["y"]), description="m ไปซ้าย"),
-        DeclareLaunchArgument("lidar_z", default_value=str(MOUNT["z"]), description="m สูงจากพื้น"),
+                              description="m from base center -> lidar center (default = humanoi_base/config/lidar_mount.yaml)"),
+        DeclareLaunchArgument("lidar_y", default_value=str(MOUNT["y"]), description="m to the left"),
+        DeclareLaunchArgument("lidar_z", default_value=str(MOUNT["z"]), description="m above the floor"),
         DeclareLaunchArgument("lidar_yaw", default_value=str(MOUNT["yaw"]),
-                              description="rad lidar หันเบี้ยว ทวนเข็ม = บวก (arm lidar-check)"),
+                              description="rad lidar yaw offset, counter-clockwise = positive (arm lidar-check)"),
         OpaqueFunction(function=driver_and_mask),
         standalone_tf,
     ])

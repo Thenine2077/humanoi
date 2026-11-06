@@ -20,7 +20,7 @@ setup(
     zip_safe=True,
     maintainer="User",
     maintainer_email="nayzalovehrk@gmail.com",
-    description="สะพาน /cmd_vel -> serial -> Arduino relay H-bridge",
+    description="Bridge /cmd_vel -> serial -> Arduino relay H-bridge",
     license="MIT",
     tests_require=["pytest"],
     entry_points={

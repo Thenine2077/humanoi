@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""ทดสอบกันชน lidar ครบวงโดยไม่ใช้ฮาร์ดแวร์
-  mega_sim (เฟิร์มแวร์ Mega ตัวจริง) <-pty-> relay_bridge (ตัวจริง) <- /scan ปลอม + /cmd_vel + รีโมทปลอม (ไฟล์)
+"""End-to-end lidar guard test with no hardware
+  mega_sim (the real Mega firmware) <-pty-> relay_bridge (the real one) <- fake /scan + /cmd_vel + fake RC remote (file)
 
-ใช้ใน Linux/WSL ที่มี ROS 2 Jazzy (รันผ่าน tools/mega_sim/run_tests.sh ซึ่ง build ให้ก่อน):
+Runs on Linux/WSL with ROS 2 Jazzy (via tools/mega_sim/run_tests.sh, which builds everything first):
   python3 tools/mega_sim/test_guard_e2e.py <mega_sim> <guard_test>
 """
 import math
@@ -29,8 +29,8 @@ from humanoi_base import lidar_mount  # noqa: E402
 from humanoi_base.guard import ALL, BACK, FWD, LEFT, RIGHT, TURN, GuardLogic  # noqa: E402
 from humanoi_base.relay_bridge import RelayBridge  # noqa: E402
 
-FRONT, SIDE = 0.265, 0.2125   # footprint ใน base.yaml
-MOUNT = lidar_mount.load()    # ไม่มี TF -> relay_bridge ถือว่า lidar อยู่ตามไฟล์นี้
+FRONT, SIDE = 0.265, 0.2125   # footprint in base.yaml
+MOUNT = lidar_mount.load()    # no TF -> relay_bridge assumes the lidar sits where this file says
 RC_CENTER, SWA_UP, SWA_DOWN = 1500, 2000, 1000
 
 results = []
@@ -41,9 +41,9 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  — ' + detail) if detail else ''}", flush=True)
 
 
-# ------------------------------------------------------------------ ส่วนที่ไม่ต้องรันอะไร
+# ------------------------------------------------------------------ parts that need nothing running
 def unit_tests(guard_test):
-    # สูตรล้อฝั่ง relay_bridge กับฝั่ง Mega ต้องเห็นทิศตรงกัน
+    # the relay_bridge and Mega wheel formulas must agree on direction
     rb = SimpleNamespace(geom=0.385, r=0.0725)
     for name, twist, bit in (("forward", (0.2, 0, 0), FWD), ("back", (-0.2, 0, 0), BACK),
                              ("left", (0, 0.2, 0), LEFT), ("right", (0, -0.2, 0), RIGHT),
@@ -51,32 +51,32 @@ def unit_tests(guard_test):
         w = RelayBridge._mecanum_wheels(rb, *twist)
         pat = "".join("F" if v > 0.05 else ("B" if v < -0.05 else "S") for v in w)
         got = int(subprocess.check_output([guard_test, "dirs", pat]).decode())
-        check(f"relay_bridge {name} -> ล้อ {pat} -> Mega เห็นทิศ {got}", got == bit)
+        check(f"relay_bridge {name} -> wheels {pat} -> Mega sees direction {got}", got == bit)
 
-    # GuardLogic: ห้ามทันที ปลดช้า (กันกระพริบ)
+    # GuardLogic: block immediately, release slowly (no flicker)
     g = GuardLogic({})
-    check("เริ่มต้น ห้ามทุกทิศจนกว่าจะเห็น lidar", g.mask == ALL)
+    check("initially all directions blocked until lidar is seen", g.mask == ALL)
     clear = {"forward": None, "back": None, "left": None, "right": None, "turn": None}
-    check("โล่งแต่ยังไม่ครบ clear_time = ยังห้าม", g.update(clear, 0.0) == ALL and g.update(clear, 0.4) == ALL)
-    check("โล่งครบ 0.5 วิ = ปลด", g.update(clear, 0.51) == 0)
-    check("ของเข้ามา 0.25 m ข้างหน้า = ห้ามทันที", g.update(dict(clear, forward=0.25), 0.6) == FWD)
-    check("ถอยไปอยู่ 0.32 m (แถบกันกระพริบ) = ยังห้าม", g.update(dict(clear, forward=0.32), 2.0) == FWD)
+    check("clear, but not for clear_time yet = still blocked", g.update(clear, 0.0) == ALL and g.update(clear, 0.4) == ALL)
+    check("clear for 0.5 s = released", g.update(clear, 0.51) == 0)
+    check("obstacle 0.25 m ahead = blocked immediately", g.update(dict(clear, forward=0.25), 0.6) == FWD)
+    check("obstacle moves out to 0.32 m (hysteresis band) = still blocked", g.update(dict(clear, forward=0.32), 2.0) == FWD)
     g.update(dict(clear, forward=0.40), 2.1)
-    check("ไกล 0.40 m ยังไม่ครบ 0.5 วิ = ยังห้าม", g.update(dict(clear, forward=0.40), 2.5) == FWD)
-    check("ไกล 0.40 m ครบ 0.5 วิ = ปลด", g.update(dict(clear, forward=0.40), 2.61) == 0)
-    check("หมุน: gap < 0 = ห้ามหมุน", g.update(dict(clear, turn=-0.01), 3.0) == TURN)
-    check("lidar หาย = ห้ามทุกทิศ", g.lost() == ALL)
+    check("out at 0.40 m, not yet 0.5 s = still blocked", g.update(dict(clear, forward=0.40), 2.5) == FWD)
+    check("out at 0.40 m for 0.5 s = released", g.update(dict(clear, forward=0.40), 2.61) == 0)
+    check("turn: gap < 0 = turning blocked", g.update(dict(clear, turn=-0.01), 3.0) == TURN)
+    check("lidar lost = all directions blocked", g.lost() == ALL)
 
 
-# ------------------------------------------------------------------ วงจริง
+# ------------------------------------------------------------------ real loop
 class Rig(Node):
-    """/scan ปลอม (ของ 1 จุดในเฟรมฐาน) + /cmd_vel + จด /base_guard"""
+    """fake /scan (a single point in the base frame) + /cmd_vel + records /base_guard"""
 
     def __init__(self):
         super().__init__("guard_e2e")
-        self.obstacle = None   # (x, y) ในเฟรมฐาน
+        self.obstacle = None   # (x, y) in the base frame
         self.scan_on = True
-        self.cmd = None        # (vx, vy, wz) หรือ None = ไม่ส่ง
+        self.cmd = None        # (vx, vy, wz) or None = don't send
         self.guard = []
         self.scan_pub = self.create_publisher(LaserScan, "scan", 5)
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
@@ -96,7 +96,7 @@ class Rig(Node):
             if self.obstacle:
                 dx, dy = self.obstacle[0] - MOUNT["x"], self.obstacle[1] - MOUNT["y"]
                 c, s = math.cos(MOUNT["yaw"]), math.sin(MOUNT["yaw"])
-                lx, ly = c * dx + s * dy, -s * dx + c * dy  # เฟรมฐาน -> เฟรม lidar
+                lx, ly = c * dx + s * dy, -s * dx + c * dy  # base frame -> lidar frame
                 i = round((math.atan2(ly, lx) - msg.angle_min) / msg.angle_increment) % n
                 ranges[i] = math.hypot(lx, ly)
             msg.ranges = ranges
@@ -109,7 +109,7 @@ class Rig(Node):
 
 class MegaLog:
     def __init__(self, proc):
-        self.lines = []  # (เวลา, บรรทัด)
+        self.lines = []  # (time, line)
         self.lock = threading.Lock()
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
 
@@ -124,7 +124,7 @@ class MegaLog:
             return len(self.lines)
 
     def wait(self, pattern, timeout, since):
-        """รอบรรทัดที่ตรง pattern (นับตั้งแต่ since) -> เวลาที่เจอ หรือ None"""
+        """wait for a line matching pattern (counting from since) -> time it was found, or None"""
         rx = re.compile(pattern)
         t_end = time.monotonic() + timeout
         while time.monotonic() < t_end:
@@ -160,7 +160,7 @@ def e2e(mega_sim):
     mega = subprocess.Popen([mega_sim, port_file, rc_file], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     log = MegaLog(mega)
     time.sleep(0.6)
-    rc(swa=SWA_DOWN)  # เห็น SWA ขึ้นแล้วลง = ARM, คันโยกกลาง = ROS คุม
+    rc(swa=SWA_DOWN)  # SWA seen up then down = ARM, sticks centered = ROS in control
     port = open(port_file).read().strip()
 
     env = dict(os.environ, PYTHONPATH=PKG + os.pathsep + os.environ.get("PYTHONPATH", ""))
@@ -182,82 +182,82 @@ def e2e(mega_sim):
     try:
         m = log.mark()
         ok = log.wait(r"^GUARD:ON -----$", 10.0, m)
-        check("relay_bridge ต่อ Mega จำลองได้ + lidar โล่ง -> GUARD:ON -----", ok is not None, log.tail())
-        check("MODE:ROS (SWA ลง คันโยกกลาง)", log.wait(r"^MODE:ROS$", 2.0, 0) is not None, log.tail())
+        check("relay_bridge connects to the simulated Mega + lidar clear -> GUARD:ON -----", ok is not None, log.tail())
+        check("MODE:ROS (SWA down, sticks centered)", log.wait(r"^MODE:ROS$", 2.0, 0) is not None, log.tail())
 
-        # 1) ROS เดินหน้าทางโล่ง
+        # 1) ROS forward, path clear
         m = log.mark()
         rig.cmd = (0.2, 0.0, 0.0)
-        check("ROS เดินหน้า ทางโล่ง -> ล้อ FFFF", log.wait(r"^STATE:FFFF$", 3.0, m) is not None, log.tail())
+        check("ROS forward, path clear -> wheels FFFF", log.wait(r"^STATE:FFFF$", 3.0, m) is not None, log.tail())
 
-        # 2) ของโผล่ข้างหน้า 0.15 m -> หยุดทันที
+        # 2) obstacle appears 0.15 m ahead -> stop immediately
         m = log.mark()
         t0 = time.monotonic()
         rig.obstacle = (FRONT + 0.15, 0.0)
         t = log.wait(r"^STATE:SSSS$", 2.0, m)
-        check("ของโผล่หน้า 0.15 m ตอนวิ่ง -> หยุด", t is not None,
-              f"{(t - t0) * 1000:.0f} ms จากตอนของโผล่ (รวมรอบ lidar 10 Hz)" if t else log.tail())
-        check("Mega รายงาน GUARD:ON F---- + HOLD F----",
+        check("obstacle appears 0.15 m ahead while moving -> stop", t is not None,
+              f"{(t - t0) * 1000:.0f} ms after the obstacle appeared (incl. the 10 Hz lidar cycle)" if t else log.tail())
+        check("Mega reports GUARD:ON F---- + HOLD F----",
               log.wait(r"^GUARD:ON F----$", 0.5, m) is not None and log.wait(r"^GUARD:HOLD F----$", 0.5, m) is not None,
               log.tail())
 
-        # 3) ถอยออกได้ ทั้งที่ข้างหน้ายังมีของ
+        # 3) can still back away while the obstacle is still ahead
         m = log.mark()
         rig.cmd = (-0.2, 0.0, 0.0)
-        check("ROS ถอยหลัง (ทางหลังโล่ง) -> ล้อ BBBB", log.wait(r"^STATE:BBBB$", 3.0, m) is not None, log.tail())
+        check("ROS reverse (rear clear) -> wheels BBBB", log.wait(r"^STATE:BBBB$", 3.0, m) is not None, log.tail())
 
-        # 4) กลับมาเดินหน้า = ถูกห้าม, ของหายไป = ไปต่อหลังโล่งครบ clear_time
+        # 4) forward again = blocked; obstacle gone = carries on once clear for clear_time
         m = log.mark()
         rig.cmd = (0.2, 0.0, 0.0)
         time.sleep(1.5)
-        check("ROS เดินหน้าใส่ของ -> ล้อไม่หมุนเดินหน้า", "F" not in log.state(), f"STATE {log.state()}")
+        check("ROS forward into the obstacle -> wheels don't drive forward", "F" not in log.state(), f"STATE {log.state()}")
         m = log.mark()
         t0 = time.monotonic()
         rig.obstacle = None
         t = log.wait(r"^STATE:FFFF$", 3.0, m)
-        check("ของหายไป -> เดินหน้าต่อ (รอโล่งครบ 0.5 วิ + กลับทาง 0.5 วิ)", t is not None and t - t0 >= 0.5,
+        check("obstacle gone -> carries on forward (waits 0.5 s clear + 0.5 s reverse delay)", t is not None and t - t0 >= 0.5,
               f"{(t - t0) * 1000:.0f} ms" if t else log.tail())
 
-        # 5) ของด้านซ้าย: สไลด์ซ้าย/หมุนห้าม สไลด์ขวาได้
+        # 5) obstacle on the left: strafe left/turn blocked, strafe right allowed
         m = log.mark()
         rig.obstacle = (0.0, SIDE + 0.15)
-        check("ของด้านซ้าย 0.15 m -> ห้ามซ้าย + หมุน", log.wait(r"^GUARD:ON --L-T$", 2.0, m) is not None, log.tail())
+        check("obstacle 0.15 m on the left -> left + turn blocked", log.wait(r"^GUARD:ON --L-T$", 2.0, m) is not None, log.tail())
         rig.cmd = (0.0, 0.2, 0.0)
         time.sleep(1.5)
-        check("ROS สไลด์ซ้ายใส่ของ -> ไม่หมุน", log.state() == "SSSS", f"STATE {log.state()}")
+        check("ROS strafe left into the obstacle -> wheels stay stopped", log.state() == "SSSS", f"STATE {log.state()}")
         m = log.mark()
         rig.cmd = (0.0, -0.2, 0.0)
-        check("ROS สไลด์ขวาหนีของ -> ล้อ FBBF", log.wait(r"^STATE:FBBF$", 3.0, m) is not None, log.tail())
+        check("ROS strafe right away from the obstacle -> wheels FBBF", log.wait(r"^STATE:FBBF$", 3.0, m) is not None, log.tail())
         rig.cmd = None
         rig.obstacle = None
         time.sleep(1.5)
 
-        # 6) รีโมทก็โดนกัน
+        # 6) the RC remote is guarded too
         m = log.mark()
         rig.obstacle = (FRONT + 0.10, 0.0)
         log.wait(r"^GUARD:ON F", 2.0, m)
         m = log.mark()
-        rc(ch2=2000)  # คันโยกขวาดันขึ้น = เดินหน้า
-        check("รีโมทแย่งคุม (MODE:RC)", log.wait(r"^MODE:RC$", 2.0, m) is not None, log.tail())
+        rc(ch2=2000)  # right stick up = forward
+        check("RC takes over (MODE:RC)", log.wait(r"^MODE:RC$", 2.0, m) is not None, log.tail())
         time.sleep(1.0)
-        check("รีโมทเดินหน้าใส่ของ -> ไม่หมุน + HOLD", log.state() == "SSSS"
+        check("RC forward into the obstacle -> wheels stay stopped + HOLD", log.state() == "SSSS"
               and log.wait(r"^GUARD:HOLD F", 0.1, m) is not None, f"STATE {log.state()} · {log.tail()}")
         m = log.mark()
-        rc(ch2=1000)  # ดึงลง = ถอย
-        check("รีโมทถอยหนีของ -> ล้อ BBBB", log.wait(r"^STATE:BBBB$", 3.0, m) is not None, log.tail())
+        rc(ch2=1000)  # pull down = reverse
+        check("RC reverses away from the obstacle -> wheels BBBB", log.wait(r"^STATE:BBBB$", 3.0, m) is not None, log.tail())
 
-        # 7) lidar เงียบ -> relay_bridge ส่งห้ามทุกทิศ
+        # 7) lidar goes silent -> relay_bridge blocks all directions
         m = log.mark()
         rig.scan_on = False
         t0 = time.monotonic()
         t = log.wait(r"^STATE:SSSS$", 3.0, m)
-        check("lidar เงียบตอนรีโมทถอยอยู่ -> หยุด + GUARD:ON FBLRT",
+        check("lidar goes silent while RC is reversing -> stop + GUARD:ON FBLRT",
               t is not None and log.wait(r"^GUARD:ON FBLRT$", 0.5, m) is not None,
               f"{(t - t0) * 1000:.0f} ms" if t else log.tail())
-        check("/base_guard = 31 ตอนไม่มี lidar", bool(rig.guard) and rig.guard[-1] == ALL, str(rig.guard[-3:]))
+        check("/base_guard = 31 with no lidar", bool(rig.guard) and rig.guard[-1] == ALL, str(rig.guard[-3:]))
 
-        # 8) relay_bridge ตาย (kill -9) -> Mega LOST เอง, รีโมทขับไม่ได้จนโยก SWA ขึ้น-ลง
-        rc()  # ปล่อยคันโยก
+        # 8) relay_bridge dies (kill -9) -> Mega goes LOST on its own; RC can't drive until SWA is flicked up-down
+        rc()  # release the sticks
         rig.scan_on = True
         time.sleep(1.0)
         m = log.mark()
@@ -265,42 +265,42 @@ def e2e(mega_sim):
         bridge.wait()
         t0 = time.monotonic()
         t = log.wait(r"^GUARD:LOST$", 2.0, m)
-        check("relay_bridge ตาย -> GUARD:LOST", t is not None, f"{(t - t0) * 1000:.0f} ms" if t else log.tail())
+        check("relay_bridge dead -> GUARD:LOST", t is not None, f"{(t - t0) * 1000:.0f} ms" if t else log.tail())
         m = log.mark()
         rc(ch2=2000)
         time.sleep(1.2)
-        check("LOST: รีโมทเดินหน้า -> ไม่หมุน", log.state() == "SSSS", f"STATE {log.state()}")
+        check("LOST: RC forward -> wheels stay stopped", log.state() == "SSSS", f"STATE {log.state()}")
         rc(ch2=2000, swa=SWA_UP)
-        check("โยก SWA ขึ้น -> GUARD:OFF (ปลด)", log.wait(r"^GUARD:OFF$", 2.0, m) is not None, log.tail())
+        check("SWA flicked up -> GUARD:OFF (released)", log.wait(r"^GUARD:OFF$", 2.0, m) is not None, log.tail())
         m = log.mark()
         rc(ch2=1500, swa=SWA_DOWN)
         time.sleep(0.4)
         rc(ch2=2000, swa=SWA_DOWN)
-        check("SWA ลง + รีโมทเดินหน้า -> ล้อ FFFF (ขับโดยไม่มี lidar)",
+        check("SWA down + RC forward -> wheels FFFF (driving without lidar)",
               log.wait(r"^STATE:FFFF$", 3.0, m) is not None, log.tail())
         rc()
         time.sleep(1.0)
 
-        # 9) noguard -> G OFF, relay_bridge ตายก็ไม่ LOST
+        # 9) noguard -> G OFF; relay_bridge dying doesn't cause LOST
         m = log.mark()
         bridge = start_bridge("-p", "guard.enabled:=false")
         procs.append(bridge)
         time.sleep(4.0)
         rig.obstacle = (FRONT + 0.05, 0.0)
         rig.cmd = (0.2, 0.0, 0.0)
-        check("noguard: ROS เดินหน้าใส่ของได้ (G OFF)", log.wait(r"^STATE:FFFF$", 4.0, m) is not None, log.tail())
+        check("noguard: ROS can drive forward into the obstacle (G OFF)", log.wait(r"^STATE:FFFF$", 4.0, m) is not None, log.tail())
         rig.cmd = None
         m = log.mark()
         bridge.kill()
         bridge.wait()
         time.sleep(1.2)
-        check("noguard: relay_bridge ตายแล้วไม่ LOST", log.wait(r"^GUARD:LOST$", 0.1, m) is None, log.tail())
+        check("noguard: relay_bridge dead, no LOST", log.wait(r"^GUARD:LOST$", 0.1, m) is None, log.tail())
     finally:
         for p in procs:
             if p.poll() is None:
                 p.kill()
         ex.shutdown()
-        spinner.join(timeout=2.0)  # ปิด ROS ตอนเธรด spin ยังวิ่ง = โปรแกรมล้มตอนออก (terminate called ...)
+        spinner.join(timeout=2.0)  # shutting down ROS while the spin thread is still running = crash on exit (terminate called ...)
         rig.destroy_node()
         rclpy.try_shutdown()
 
@@ -311,5 +311,5 @@ if __name__ == "__main__":
     unit_tests(sys.argv[2])
     e2e(sys.argv[1])
     bad = results.count(False)
-    print(f"\n{len(results) - bad}/{len(results)} ผ่าน" + (f" — {bad} FAIL" if bad else ""))
+    print(f"\n{len(results) - bad}/{len(results)} passed" + (f" — {bad} FAIL" if bad else ""))
     sys.exit(1 if bad else 0)

@@ -1,13 +1,13 @@
-"""M4 — รัน Gazebo + relay_bridge พร้อมกัน คีย์บอร์ดตัวเดียวสั่งทั้งคู่
+"""M4 — run Gazebo + relay_bridge together, one keyboard drives both
 
   ros2 launch humanoi_base sim_and_motor.launch.py
   ros2 launch humanoi_base sim_and_motor.launch.py port:=/dev/ttyACM0
 
-แล้วเปิดอีกหน้าต่างสำหรับคีย์บอร์ด (ต้องการ tty ของตัวเอง):
+Then open another terminal window for the keyboard (it needs its own tty):
   ros2 run humanoi_teleop keyboard_teleop
 
-กด w/s -> หุ่นใน Gazebo เดินหน้า/ถอย  และ  มอเตอร์จริงเดินหน้า/ถอย พร้อมกัน
-กด a/d -> Gazebo สไลด์ข้าง (มอเตอร์เดียวไม่ตอบ — linear.y ยังไม่ถูกใช้)
+Press w/s -> robot in Gazebo drives forward/back  and  the real motor drives forward/back at the same time
+Press a/d -> Gazebo strafes sideways (single motor doesn't respond — linear.y not used yet)
 """
 import os
 
@@ -43,7 +43,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("port", default_value="/dev/ttyACM0"),
         DeclareLaunchArgument("protocol", default_value="mecanum4",
-                              description="mecanum4 (4 ล้อ) | single (1 มอเตอร์)"),
+                              description="mecanum4 (4 wheels) | single (1 motor)"),
         sim,
         relay_bridge,
     ])

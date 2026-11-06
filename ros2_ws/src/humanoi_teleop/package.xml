@@ -3,7 +3,7 @@
 <package format="3">
   <name>humanoi_teleop</name>
   <version>0.0.1</version>
-  <description>คีย์บอร์ด teleop สำหรับฐาน mecanum ของหุ่น Humanoi (จำลองรีโมท RC ที่ยังไม่มา)</description>
+  <description>Keyboard teleop for the Humanoi robot's mecanum base (stands in for the RC remote that hasn't arrived yet)</description>
   <maintainer email="nayzalovehrk@gmail.com">User</maintainer>
   <license>MIT</license>
 

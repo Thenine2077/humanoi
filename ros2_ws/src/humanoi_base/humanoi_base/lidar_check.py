@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""lidar_check — lidar หันตรงหน้าฐานไหม + ซ้าย/ขวาถูกด้านไหม -> บันทึกมุมเบี้ยวลง config/lidar_mount.yaml
+"""lidar_check — is the lidar facing straight ahead of the base + are left/right the right way round -> saves the yaw offset to config/lidar_mount.yaml
 
-  arm lidar-check      (เปิด arm lidar ไว้อีกหน้าต่าง)
+  arm lidar-check      (run arm lidar in another terminal window)
 
-1) วางของแคบๆ ตั้งตรง (ขวด กระป๋อง ขาเก้าอี้ กว้าง 3-10 cm) หน้าหุ่นตรงแนวกลาง ห่างราว 1 m รอบของโล่ง 40 cm
-   ตรงแนวกลาง = วัดจากมุมหน้าซ้ายและมุมหน้าขวาของแผ่นฐานถึงของ ได้เท่ากัน
-   -> lidar ต้องเห็นของที่ 0° · เห็นที่มุมไหน = lidar หันเบี้ยวเท่านั้น (เบี้ยว 1° = ห่าง 1 m คลาดข้าง 1.7 cm)
-2) ย้ายของไปวางข้างซ้ายของหุ่น (ฝั่งแขนซ้าย) -> lidar ต้องเห็นของโผล่ทางซ้าย (มุมบวก)
-   ถ้าโผล่ทางขวา = ข้อมูล lidar กลับด้าน — กันชนจะห้ามผิดข้าง ต้องแก้ laser_scan_dir ใน lidar.launch.py
-ใช้ /scan ในเฟรมของ lidar ตรงๆ (ไม่ผ่าน TF) — บันทึกแล้วปิด/เปิด arm lidar ใหม่
+1) Stand a narrow upright object (bottle, can, chair leg, 3-10 cm wide) in front of the robot on the centre line, about 1 m away, with 40 cm clear around it
+   on the centre line = same distance from the base plate's front-left and front-right corners to the object
+   -> the lidar should see it at 0° · the angle it sees it at = how far the lidar is turned (1° off = 1.7 cm sideways at 1 m)
+2) Move the object to the robot's left side (left arm side) -> the lidar should see it appear on the left (positive angle)
+   If it appears on the right = lidar data is mirrored — the guard would block the wrong side; fix laser_scan_dir in lidar.launch.py
+Uses /scan in the lidar's own frame directly (no TF) — after saving, restart arm lidar
 """
 import math
 import statistics
@@ -24,13 +24,13 @@ from sensor_msgs.msg import LaserScan
 
 from humanoi_base import lidar_mount
 
-FRONT_DEG = 25.0      # หาของในกรวยหน้า ±เท่านี้
+FRONT_DEG = 25.0      # look for the object in the front cone, ± this much
 RANGE = (0.3, 2.5)    # m
-CLUSTER_GAP = 0.05    # m จุดที่ไกลกว่าจุดใกล้สุดไม่เกินนี้ (และติดกัน) = ของชิ้นเดียวกัน
-MAX_WIDTH = 0.25      # m ของกว้างกว่านี้ = ไม่ใช่ของแคบ (ผนัง/กล่องใหญ่)
-MAX_SPREAD = 1.0      # องศา มุมแกว่งเกินนี้ระหว่างสแกน = ของขยับ/มีของอื่นปน
-OK_DEG = 0.5          # เบี้ยวไม่เกินนี้ = ตรงแล้ว
-MOVED = 0.15          # m ระยะในมุมเดียวกันใกล้เข้ามาเกินนี้ = ของที่ย้ายมาวาง
+CLUSTER_GAP = 0.05    # m points no farther than this beyond the nearest point (and adjacent) = the same object
+MAX_WIDTH = 0.25      # m object wider than this = not a narrow object (wall/big box)
+MAX_SPREAD = 1.0      # degrees angle wobbling more than this between scans = object moved/something else mixed in
+OK_DEG = 0.5          # offset no more than this = already straight
+MOVED = 0.15          # m range at the same angle got closer by more than this = the object just placed there
 
 
 def wrap(a):
@@ -38,7 +38,7 @@ def wrap(a):
 
 
 def rays(msg):
-    """[(มุม rad -pi..pi, ระยะ m)] เฉพาะจุดที่วัดได้"""
+    """[(angle rad -pi..pi, range m)] only points with a valid reading"""
     out = []
     for i, r in enumerate(msg.ranges):
         if math.isfinite(r) and msg.range_min <= r <= msg.range_max:
@@ -47,14 +47,14 @@ def rays(msg):
 
 
 def front_target(msg):
-    """ของที่ใกล้สุดในกรวยหน้า -> (มุมกลาง rad, ระยะใกล้สุด m, ความกว้าง m) | None"""
+    """Nearest object in the front cone -> (centre angle rad, nearest range m, width m) | None"""
     pts = sorted((a, r) for a, r in rays(msg)
                  if abs(a) <= math.radians(FRONT_DEG) and RANGE[0] <= r <= RANGE[1])
     if not pts:
         return None
     k = min(range(len(pts)), key=lambda i: pts[i][1])
     r0 = pts[k][1]
-    step = 2.5 * abs(msg.angle_increment)  # จุดติดกัน (ยอมขาด 1 จุด)
+    step = 2.5 * abs(msg.angle_increment)  # adjacent points (allow 1 missing point)
     lo = hi = k
     while lo > 0 and pts[lo][0] - pts[lo - 1][0] <= step and pts[lo - 1][1] <= r0 + CLUSTER_GAP:
         lo -= 1
@@ -66,7 +66,7 @@ def front_target(msg):
 
 
 def binned(msg, deg=1.0):
-    """{ช่องมุม: ระยะใกล้สุด} ช่องละ deg องศา"""
+    """{angle bin: nearest range}, bins of deg degrees"""
     out = {}
     for a, r in rays(msg):
         b = round(math.degrees(a) / deg)
@@ -75,7 +75,7 @@ def binned(msg, deg=1.0):
 
 
 def appeared(before, after, deg=1.0):
-    """มุม (องศา) ที่มีของใหม่โผล่ใกล้เข้ามา เทียบสแกนก่อน/หลังย้ายของ (ไม่นับกรวยหน้าที่ของเพิ่งออกไป)"""
+    """Angles (degrees) where a new object appeared closer, comparing scans before/after moving the object (ignores the front cone the object just left)"""
     b0 = [binned(m, deg) for m in before]
     b1 = [binned(m, deg) for m in after]
     out = []
@@ -92,7 +92,7 @@ def appeared(before, after, deg=1.0):
 
 
 def yaw_from_angle(angle, rng, mount_y):
-    """ของอยู่ตรงแนวกลางฐาน แต่ lidar เห็นที่ angle -> มุมที่ lidar หันเบี้ยว (rad, ทวนเข็ม = บวก)"""
+    """Object is on the base centre line but the lidar sees it at angle -> the lidar's yaw offset (rad, counter-clockwise = positive)"""
     return math.atan2(-mount_y, rng) - angle
 
 
@@ -119,81 +119,81 @@ class Checker(Node):
 def ask(text):
     try:
         return input(text).strip()
-    except EOFError:  # ไม่มีคนตอบ — ไม่เดาแทน
-        sys.exit("\n✗ ไม่มีคำตอบ — หยุด")
+    except EOFError:  # nobody to answer — don't guess
+        sys.exit("\n✗ no answer — stopping")
 
 
 def countdown(seconds):
-    """ให้คนที่กด Enter เดินออกจากรอบหุ่นก่อนเริ่มวัด (ขาคนจะถูกนับเป็นของ)"""
+    """Give the person who pressed Enter time to walk away from the robot before measuring (legs would count as objects)"""
     for s in range(seconds, 0, -1):
-        print(f"\r   ถอยออกห่างหุ่นเกิน 1.5 m — เริ่มวัดใน {s} วิ ", end="", flush=True)
+        print(f"\r   step back more than 1.5 m from the robot — measuring in {s} s ", end="", flush=True)
         time.sleep(1.0)
-    print("\r   กำลังวัด...                                  ")
+    print("\r   measuring...                                                  ")
 
 
 def run(node):
     mount = lidar_mount.load()
-    print(f"ตอนนี้ใน {lidar_mount.path()}: หน้ากลางฐาน {mount['x']:.3f} m · หันเบี้ยว {mount['yaw_deg']:+.1f}°\n")
-    ask("1) วางของแคบๆ ตั้งตรง (ขวด/กระป๋อง/ขาเก้าอี้) หน้าหุ่น ตรงแนวกลาง ห่างราว 1 m\n"
-        "   ตรงแนวกลาง = วัดจากมุมหน้าซ้ายและมุมหน้าขวาของแผ่นฐานถึงของ ได้เท่ากัน · รอบของโล่ง 40 cm\n"
-        "   กด Enter แล้วถอยออก ")
+    print(f"Currently in {lidar_mount.path()}: {mount['x']:.3f} m ahead of base centre · yaw offset {mount['yaw_deg']:+.1f}°\n")
+    ask("1) Stand a narrow upright object (bottle/can/chair leg) in front of the robot on the centre line, about 1 m away\n"
+        "   on the centre line = same distance from the base plate's front-left and front-right corners to the object · 40 cm clear around it\n"
+        "   Press Enter, then step back ")
     countdown(5)
     front = node.collect(3.0)
     if len(front) < 10:
-        sys.exit(f"✗ ได้สแกนแค่ {len(front)} รอบใน 3 วิ — เปิด arm lidar แล้วหรือยัง")
+        sys.exit(f"✗ only {len(front)} scans in 3 s — is arm lidar running?")
     found = [t for t in (front_target(m) for m in front) if t]
     if len(found) < len(front) // 2:
-        sys.exit(f"✗ ไม่เจอของในกรวยหน้า ±{FRONT_DEG:.0f}° ระยะ {RANGE[0]}-{RANGE[1]} m")
+        sys.exit(f"✗ no object found in the front cone ±{FRONT_DEG:.0f}° at {RANGE[0]}-{RANGE[1]} m")
     angle = statistics.median(t[0] for t in found)
     rng = statistics.median(t[1] for t in found)
     width = statistics.median(t[2] for t in found)
     spread = math.degrees(statistics.pstdev(t[0] for t in found))
-    print(f"   เห็นของห่าง {rng:.3f} m ที่มุม {math.degrees(angle):+.2f}° · กว้าง {width * 100:.0f} cm · "
-          f"แกว่ง ±{spread:.2f}° ({len(found)} สแกน)")
+    print(f"   object seen {rng:.3f} m away at {math.degrees(angle):+.2f}° · width {width * 100:.0f} cm · "
+          f"wobble ±{spread:.2f}° ({len(found)} scans)")
     if width > MAX_WIDTH:
-        sys.exit(f"✗ ของกว้าง {width * 100:.0f} cm — น่าจะเจอผนัง/ของใหญ่ ใช้ของแคบๆ แล้วลองใหม่")
+        sys.exit(f"✗ object is {width * 100:.0f} cm wide — probably a wall/big object; use a narrow object and try again")
     if spread > MAX_SPREAD:
-        sys.exit("✗ มุมแกว่งมาก — ของขยับหรือมีของอื่นใกล้ๆ เคลียร์รอบของแล้วลองใหม่")
+        sys.exit("✗ the angle wobbles a lot — the object moved or something else is nearby; clear around it and try again")
 
-    tape = ask("   ระยะจากกลางหัว lidar ถึงผิวหน้าของ (cm) [Enter = ข้าม]: ")
+    tape = ask("   distance from the lidar head centre to the object's front surface (cm) [Enter = skip]: ")
     if tape:
         try:
             diff = rng * 100 - float(tape)
-            print(f"   lidar วัด {rng * 100:.1f} cm · ตลับเมตร {float(tape):.1f} cm · ต่าง {diff:+.1f} cm"
-                  + ("" if abs(diff) <= 3 else "  ! ต่างมาก — เจอของถูกชิ้นไหม / วัดถูกจุดไหม"))
+            print(f"   lidar {rng * 100:.1f} cm · tape measure {float(tape):.1f} cm · diff {diff:+.1f} cm"
+                  + ("" if abs(diff) <= 3 else "  ! big difference — right object? / measured to the right spot?"))
         except ValueError:
-            print("   (อ่านตัวเลขไม่ได้ — ข้าม)")
+            print("   (can't read the number — skipping)")
 
     yaw = math.degrees(yaw_from_angle(angle, rng, mount["y"]))
-    side = "ซ้าย (ทวนเข็ม)" if yaw > 0 else "ขวา (ตามเข็ม)"
-    print(f"   -> lidar หันเบี้ยวไปทาง{side} {abs(yaw):.1f}°" if abs(yaw) > OK_DEG
-          else f"   -> lidar หันตรงแล้ว (เบี้ยว {yaw:+.1f}° ไม่เกิน {OK_DEG}°)")
+    side = "left (counter-clockwise)" if yaw > 0 else "right (clockwise)"
+    print(f"   -> lidar is turned to the {side} by {abs(yaw):.1f}°" if abs(yaw) > OK_DEG
+          else f"   -> lidar is straight (offset {yaw:+.1f}°, within {OK_DEG}°)")
 
-    ask("\n2) ย้ายของไปวางข้างซ้ายของหุ่น (ฝั่งแขนซ้าย) ห่างข้างฐานราว 30-50 cm แล้วกด Enter แล้วถอยออก ")
+    ask("\n2) Move the object to the robot's left side (left arm side), 30-50 cm from the side of the base, press Enter, then step back ")
     countdown(5)
     after = node.collect(2.0)
     hits = appeared(front, after)
     mirrored = None
     if not hits:
-        print("   ! ไม่เห็นของโผล่ใหม่ (ใกล้กว่า 1.5 m) — ข้ามข้อนี้ ลองใหม่ได้")
+        print("   ! no new object seen (closer than 1.5 m) — skipping this step, you can try again")
     else:
         side_deg = statistics.median(hits)
         mirrored = side_deg < 0
-        print(f"   ของโผล่ที่มุม {side_deg:+.0f}° ({'ขวา' if mirrored else 'ซ้าย'}ของหุ่น)")
+        print(f"   object appeared at {side_deg:+.0f}° (robot's {'right' if mirrored else 'left'})")
         if mirrored:
-            print("   ✗ ข้อมูล lidar กลับด้าน (ซ้ายเป็นขวา) — กันชนจะห้ามผิดข้าง แผนที่จะกลับด้าน\n"
-                  "     แก้: laser_scan_dir ใน humanoi_description/launch/lidar.launch.py (True <-> False) "
-                  "แล้วรัน arm lidar-check ใหม่ · ไม่บันทึกมุมรอบนี้")
+            print("   ✗ lidar data is mirrored (left is right) — the guard would block the wrong side, the map would be mirrored\n"
+                  "     fix: laser_scan_dir in humanoi_description/launch/lidar.launch.py (True <-> False) "
+                  "then run arm lidar-check again · angle not saved this time")
             return
-        print("   ✓ ซ้าย/ขวาถูกด้าน")
+        print("   ✓ left/right the right way round")
 
     if abs(yaw - mount["yaw_deg"]) < 0.1:
-        print(f"\n✓ ค่าในไฟล์ ({mount['yaw_deg']:+.1f}°) ตรงกับที่วัดแล้ว ไม่ต้องบันทึก")
+        print(f"\n✓ the file value ({mount['yaw_deg']:+.1f}°) already matches the measurement, nothing to save")
         return
-    a = ask(f"\nบันทึกมุมเบี้ยว {yaw:+.1f}° (เดิม {mount['yaw_deg']:+.1f}°) ลง lidar_mount.yaml ? [Y/n] ").lower()
+    a = ask(f"\nSave yaw offset {yaw:+.1f}° (was {mount['yaw_deg']:+.1f}°) to lidar_mount.yaml? [Y/n] ").lower()
     if a in ("", "y", "yes", "ใช่", "ช"):
         lidar_mount.save_yaw(round(yaw, 1))
-        print("บันทึกแล้ว — ปิด/เปิด arm lidar ใหม่ (กันชน/แผนที่ใช้มุมใหม่)")
+        print("Saved — restart arm lidar (the guard/map use the new angle)")
 
 
 def main():

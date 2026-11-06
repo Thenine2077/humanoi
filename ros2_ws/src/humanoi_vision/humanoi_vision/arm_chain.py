@@ -1,7 +1,7 @@
-"""โซ่ข้อต่อของแขนจาก URDF (robot_description) — FK / IK / แผนเวลาเคลื่อนที่ ด้วย numpy ล้วน (ทดสอบบน PC ได้)
+"""Arm joint chain from the URDF (robot_description) — FK / IK / motion timing in pure numpy (testable on a PC)
 
-ใช้โมเดลเดียวกับที่ระบบแขนใช้อยู่ (รวมค่าชดเชยศูนย์ link_N_raw -> link_N และลิมิตที่เลื่อนตามบอร์ดแล้ว)
-จึงไม่ต้องเปิด MoveIt ตอนหยิบ
+Uses the same model as the arm system (including the zero offsets link_N_raw -> link_N and the limits shifted to match the board)
+so MoveIt is not needed when picking
 """
 import math
 import xml.etree.ElementTree as ET
@@ -10,7 +10,7 @@ import numpy as np
 
 from humanoi_vision import tray
 
-ANGLE_WEIGHT = 0.1  # m ต่อ rad — คลาดมุม 1 rad นับเท่าคลาดตำแหน่ง 10 cm (ระยะข้อมือถึงปลายนิ้ว)
+ANGLE_WEIGHT = 0.1  # m per rad — 1 rad of angle error counts as 10 cm of position error (wrist to fingertip distance)
 
 
 def rpy_mat(r, p, y):
@@ -20,7 +20,7 @@ def rpy_mat(r, p, y):
 
 
 class Chain:
-    """ข้อต่อจาก base ถึง tip ตาม URDF — q = มุมข้อ revolute เรียงจากโคนถึงปลาย (rad)"""
+    """Joints from base to tip per the URDF — q = revolute joint angles ordered from base to tip (rad)"""
 
     def __init__(self, urdf_xml, base, tip):
         root = ET.fromstring(urdf_xml)
@@ -29,7 +29,7 @@ class Chain:
         while link != base:
             j = by_child.get(link)
             if j is None:
-                raise ValueError(f"URDF ไม่มีโซ่ข้อต่อ {base} -> {tip} (ขาดที่ {link})")
+                raise ValueError(f"URDF has no joint chain {base} -> {tip} (broken at {link})")
             o = j.find("origin")
             xyz = [float(v) for v in ((o.get("xyz") if o is not None else None) or "0 0 0").split()]
             rpy = [float(v) for v in ((o.get("rpy") if o is not None else None) or "0 0 0").split()]
@@ -40,7 +40,7 @@ class Chain:
                 lo, hi = ((float(lim.get("lower")), float(lim.get("upper"))) if lim is not None
                           else (-math.pi, math.pi))
             elif j.get("type") != "fixed":
-                raise ValueError(f"ข้อต่อ {j.get('name')} ชนิด {j.get('type')} — รองรับแค่ revolute/fixed")
+                raise ValueError(f"Joint {j.get('name')} has type {j.get('type')} — only revolute/fixed are supported")
             segs.append((j.get("name"), tray.mat(rpy_mat(*rpy), xyz), axis, (lo, hi) if axis is not None else None))
             link = j.find("parent").get("link")
         self.segs = segs[::-1]
@@ -58,13 +58,13 @@ class Chain:
         return T
 
     def pose_error(self, T, target):
-        """(คลาดตำแหน่ง m, คลาดมุม rad) — ใช้เช็กผล IK"""
+        """(position error m, angle error rad) — for checking IK results"""
         return (float(np.linalg.norm(target[:3, 3] - T[:3, 3])),
                 float(np.linalg.norm(tray.log_so3(target[:3, :3] @ T[:3, :3].T))))
 
     def ik(self, target, seed, iters=300, tol_pos=2e-4, tol_rot=2e-3):
-        """ท่าข้อต่อที่พาปลายโซ่ไป target (4x4 ในเฟรม base) เริ่มค้นจาก seed — damped least squares อยู่ในลิมิต
-        -> (q, คลาดตำแหน่ง m, คลาดมุม rad) · ผลอยู่ใกล้ seed (ไม่กระโดดไปท่ากลับด้าน) เพราะค้นจาก seed ทีละน้อย"""
+        """Joint pose that brings the chain tip to target (4x4 in the base frame), searching from seed — damped least squares within limits
+        -> (q, position error m, angle error rad) · the result stays near seed (no jump to a flipped pose) because it searches from seed in small steps"""
         q = np.clip(np.array(seed, float), self.lower, self.upper)
 
         def err(q):
@@ -81,9 +81,9 @@ class Chain:
             for k in range(len(q)):
                 d = np.zeros(len(q))
                 d[k] = 1e-6
-                J[:, k] = (e - err(q + d)) / 1e-6  # e ลดลงเมื่อเข้าใกล้เป้า -> J = -de/dq
+                J[:, k] = (e - err(q + d)) / 1e-6  # e shrinks as we approach the target -> J = -de/dq
             step = J.T @ np.linalg.solve(J @ J.T + lam * lam * np.eye(6), e)
-            step = np.clip(step, -0.2, 0.2)  # ก้าวละไม่เกิน ~11° กันกระโดดข้ามไปท่าอื่น
+            step = np.clip(step, -0.2, 0.2)  # at most ~11° per step, so it can't jump to another pose
             qn = np.clip(q + step, self.lower, self.upper)
             en = err(qn)
             if en @ en < e @ e:
@@ -96,9 +96,9 @@ class Chain:
         return q, pos, rot
 
     def line(self, start_q, T_from, T_to, step_m=0.005, partial=False):
-        """ปลายโซ่วิ่งเป็นเส้นตรงจาก T_from ไป T_to (มุมเท่าเดิมตลอดทาง) — IK ทีละ ~step_m ต่อจากจุดก่อนหน้า
-        แบ่ง n = round(ระยะ / step_m) ช่วงเท่ากัน -> [q ทุกจุด] (n จุด ไม่รวมจุดเริ่ม)
-        ไปไม่ได้ (เกินระยะ / ชนลิมิต / ข้อต่อกระโดด): raise ValueError หรือ partial=True คืนเท่าที่ไปได้"""
+        """Chain tip moves in a straight line from T_from to T_to (same orientation all the way) — IK every ~step_m from the previous point
+        Splits into n = round(distance / step_m) equal segments -> [q at every point] (n points, start point not included)
+        Can't get there (out of reach / joint limit / joint jump): raise ValueError, or with partial=True return as far as it got"""
         n = max(1, int(round(np.linalg.norm(T_to[:3, 3] - T_from[:3, 3]) / step_m)))
         qs, q = [], np.array(start_q, float)
         for k in range(1, n + 1):
@@ -107,13 +107,13 @@ class Chain:
             qn, pos, rot = self.ik(T, q)
             why = None
             if pos > 1e-3 or rot > math.radians(0.5):
-                at = [f"ข้อ {i + 1}" for i in range(len(qn))
+                at = [f"J{i + 1}" for i in range(len(qn))
                       if qn[i] <= self.lower[i] + 1e-4 or qn[i] >= self.upper[i] - 1e-4]
-                why = (f"แขนไปไม่ถึงจุดที่ {k}/{n} ของเส้นตรง (คลาด {1000 * pos:.1f} mm {math.degrees(rot):.1f}°) — "
-                       + (f"{', '.join(at)} ชนลิมิต" if at else "เกินระยะแขน"))
+                why = (f"Arm can't reach point {k}/{n} of the straight line (off by {1000 * pos:.1f} mm {math.degrees(rot):.1f}°) — "
+                       + (f"{', '.join(at)} at limit" if at else "out of arm reach"))
             elif np.max(np.abs(qn - q)) > math.radians(8):
-                why = (f"ข้อต่อกระโดด {math.degrees(np.max(np.abs(qn - q))):.0f}° กลางเส้นตรง (จุดที่ {k}/{n}) — "
-                       "ท่าแขนเปลี่ยนรูป ไม่เดินต่อ")
+                why = (f"Joint jump of {math.degrees(np.max(np.abs(qn - q))):.0f}° mid-line (point {k}/{n}) — "
+                       "arm configuration flips, stopping")
             if why:
                 if partial:
                     self.line_stop = why
@@ -126,9 +126,9 @@ class Chain:
 
 
 def timed_path(waypoints, speed, accel, dt=0.1):
-    """แผนเวลาผ่านจุดข้อต่อทุกจุดตามลำดับ: เร่ง -> ความเร็วคงที่ -> เบรก (ข้อที่ขยับมากสุดวิ่งไม่เกิน speed rad/s)
-    เหมือน ar_program.programs.trapezoid แต่ผ่านหลายจุด (เช่นเส้นตรงที่ IK ไว้) — จุดแรก = ท่าปัจจุบัน
-    -> [(t, positions, velocities)] ไม่รวมจุดเริ่ม · จุดสุดท้ายความเร็ว 0"""
+    """Timing through every joint waypoint in order: accelerate -> constant speed -> brake (the joint that moves most stays within speed rad/s)
+    Like ar_program.programs.trapezoid but through many points (e.g. a straight line solved with IK) — first point = current pose
+    -> [(t, positions, velocities)] start point not included · last point has velocity 0"""
     P = np.array(waypoints, float)
     seg = np.max(np.abs(np.diff(P, axis=0)), axis=1) if len(P) > 1 else np.zeros(0)
     s_at = np.concatenate([[0.0], np.cumsum(seg)])

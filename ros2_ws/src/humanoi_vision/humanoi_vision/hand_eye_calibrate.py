@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""hand-eye calibration: หาว่ากล้อง Astra Pro (ติดอยู่กับที่บนเสา) อยู่ตรงไหนเทียบกับฐานแขน (eye-to-hand)
+"""hand-eye calibration: find where the Astra Pro camera (fixed on a pole) is relative to the arm base (eye-to-hand)
 
-  bash ~/Humanoi/scripts/hand_eye_calibrate.sh     # บน Pi นอก container — เปิด arm start + arm moveit ไว้ก่อน
+  bash ~/Humanoi/scripts/hand_eye_calibrate.sh     # on the Pi outside the container — start arm start + arm moveit first
 
-แปะป้าย ArUco (4x4_50 id 0 ขนาด 40 mm มีขอบขาว) บนมือจับ แล้วพาแขนไป ~15 ท่าทั่วพื้นที่ทำงานด้วย MoveIt
-หยุดค้างแต่ละท่า ~2 วินาที โปรแกรมเก็บเองเมื่อ: แขนนิ่ง + เห็นป้าย + ท่าต่างจากเดิมพอ
-แต่ละท่าได้คู่ (ป้ายในเฟรมกล้อง, ท่าของ link_6 ในเฟรมฐานแขน จาก TF)
-ตำแหน่งป้าย (measure): "pnp" (ค่าเริ่ม) = จากขนาดป้ายในภาพ ใช้ได้ทุกระยะ — แขนซ้ายเอื้อมห่างกล้องได้แค่ ~52 cm
-ซึ่งใกล้กว่าระยะต่ำสุดของ depth (~55-60 cm) · "depth" = รังสีผ่านกลางป้ายตัดระนาบ depth (เหมือน yolo_node)
--> คำนวณตำแหน่ง/มุมกล้อง พร้อมตำแหน่งป้ายบนมือ (ไม่ต้องรู้ว่าแปะตรงไหน) -> เขียน yaml ที่ yolo.launch.py
-ส่งเป็น TF base_link -> camera_link ทำให้แปลง /yolo/detections_3d เป็นพิกัดแขนได้
-ผลใช้ได้ตราบที่กล้องกับฐานแขนไม่ขยับเทียบกัน — กล้องโดนกระแทกต้องทำใหม่
+Stick an ArUco marker (4x4_50 id 0, 40 mm, with a white border) on the gripper, then move the arm to ~15 poses across the workspace with MoveIt
+Hold each pose ~2 s; the program captures by itself when: arm still + marker visible + pose different enough
+Each pose gives a pair (marker in the camera frame, link_6 pose in the arm base frame from TF)
+Marker position (measure): "pnp" (default) = from the marker size in the image, works at any distance — the left arm reaches only ~52 cm from the camera
+which is closer than the depth minimum range (~55-60 cm) · "depth" = ray through the marker center hits the depth plane (like yolo_node)
+-> solves the camera position/angle plus the marker position on the hand (no need to know where it was stuck) -> writes a yaml that yolo.launch.py
+publishes as the TF base_link -> camera_link, so /yolo/detections_3d can be converted to arm positions
+The result is valid as long as the camera and arm base don't move relative to each other — if the camera gets bumped, redo it
 """
 import collections
 import threading
@@ -28,8 +28,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from humanoi_vision import hand_eye
 
-MIN_ANGLE_DEG = 30.0   # ข้อมือต้องหมุนต่างกันอย่างน้อยเท่านี้ ไม่งั้นหาตำแหน่งป้ายบนมือไม่ออก
-MAX_RMS_MM = 10.0      # คลาดเฉลี่ยเกินนี้ไม่ใช้ผล
+MIN_ANGLE_DEG = 30.0   # wrist must rotate at least this much between poses, or the marker position on the hand can't be solved
+MAX_RMS_MM = 10.0      # mean error above this = result not used
 
 
 def tf_to_mat(tf):
@@ -38,7 +38,7 @@ def tf_to_mat(tf):
 
 
 def fit_plane(X, tol=0.004, iters=80, rng=np.random.default_rng(0)):
-    """ระนาบจากจุด 3D แบบทนจุดเพี้ยน -> (n, d) ที่ n·X = d หรือ None"""
+    """Outlier-robust plane from 3D points -> (n, d) with n·X = d, or None"""
     best = None
     for _ in range(iters):
         a, b, c = X[rng.choice(len(X), 3, replace=False)]
@@ -62,17 +62,17 @@ class HandEyeCalibrate(Node):
         self.declare_parameter("image_topic", "/camera/color/image_raw")
         self.declare_parameter("depth_topic", "/camera/depth/image_raw")
         self.declare_parameter("camera_info_topic", "/camera/color/camera_info")
-        self.declare_parameter("base_frame", "left_base_link")  # ฐานแขนซ้ายในโมเดลสองแขน ar_dual (แขนเดี่ยวเก่า = base_link)
-        self.declare_parameter("tool_frame", "left_link_6")     # ข้อสุดท้ายของแขน ป้ายแปะอยู่บนมือที่ติดกับข้อนี้
-        self.declare_parameter("mount_frame", "camera_link")    # รากของ TF ที่ไดรเวอร์กล้องส่ง -> ต่อเข้ากับฐานแขน
-        self.declare_parameter("marker_id", 0)                  # -1 = id ไหนก็ได้
-        self.declare_parameter("marker_size", 0.040)            # เมตร ด้านของสี่เหลี่ยมดำ
-        self.declare_parameter("depth_offset", 0.03)            # ต้องเท่ากับของ yolo_node (ดู yolo.launch.py)
-        self.declare_parameter("measure", "pnp")                # pnp | depth (ดูหัวไฟล์)
+        self.declare_parameter("base_frame", "left_base_link")  # left arm base in the ar_dual two-arm model (old single arm = base_link)
+        self.declare_parameter("tool_frame", "left_link_6")     # last arm joint; the marker is on the hand attached to it
+        self.declare_parameter("mount_frame", "camera_link")    # root of the camera driver's TF -> attached to the arm base
+        self.declare_parameter("marker_id", 0)                  # -1 = any id
+        self.declare_parameter("marker_size", 0.040)            # meters, side of the black square
+        self.declare_parameter("depth_offset", 0.03)            # must equal yolo_node's (see yolo.launch.py)
+        self.declare_parameter("measure", "pnp")                # pnp | depth (see file header)
         self.declare_parameter("samples", 15)
         self.declare_parameter("out", "/humanoi_ws/src/humanoi_description/config/camera_to_left_arm.yaml")
         self.declare_parameter("show", False)
-        self.declare_parameter("rate", 5.0)                     # ประมวลผลกี่ภาพ/วินาที (กล้องส่ง 30)
+        self.declare_parameter("rate", 5.0)                     # images processed per second (camera sends 30)
         p = lambda name: self.get_parameter(name).value  # noqa: E731
         self.rate = float(p("rate"))
         self.base, self.tool, self.mount = str(p("base_frame")), str(p("tool_frame")), str(p("mount_frame"))
@@ -81,17 +81,17 @@ class HandEyeCalibrate(Node):
         self.out, self.show = str(p("out")), bool(p("show"))
         self.mode = str(p("measure"))
         if self.mode not in ("pnp", "depth"):
-            raise ValueError(f"measure ต้องเป็น pnp หรือ depth (ได้ {self.mode})")
+            raise ValueError(f"measure must be pnp or depth (got {self.mode})")
 
         if hasattr(cv2.aruco, "ArucoDetector"):  # OpenCV >= 4.7
             self._detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
             self._detect = lambda g: self._detector.detectMarkers(g)
-        else:                                    # OpenCV 4.6 ใน container
+        else:                                    # OpenCV 4.6 in the container
             dic = cv2.aruco.Dictionary_get(cv2.aruco.DICT_4X4_50)
             prm = cv2.aruco.DetectorParameters_create()
             prm.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
             self._detect = lambda g: cv2.aruco.detectMarkers(g, dic, parameters=prm)
-        s = self.size / 2  # ลำดับมุมตามที่ SOLVEPNP_IPPE_SQUARE ต้องการ (ตรงกับลำดับมุมของ ArUco)
+        s = self.size / 2  # corner order required by SOLVEPNP_IPPE_SQUARE (same as ArUco corner order)
         self._objp = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], np.float32)
 
         self.tf_buffer = Buffer()
@@ -99,11 +99,11 @@ class HandEyeCalibrate(Node):
         self._lock = threading.Lock()
         self._color = self._depth = None
         self._K = self._D = None
-        self._joints = collections.deque(maxlen=400)   # (เวลา, ชื่อข้อต่อ, มุม)
+        self._joints = collections.deque(maxlen=400)   # (time, joint names, angles)
         self._new = threading.Event()
         self._running = True
-        self.samples = []      # dict: p (ป้ายในเฟรมกล้อง), R t (link_6 ในเฟรมฐาน), joints, pnp
-        self.result = None     # ข้อความบนจอหลังคำนวณ
+        self.samples = []      # dict: p (marker in camera frame), R t (link_6 in base frame), joints, pnp
+        self.result = None     # on-screen text after solving
         self.create_subscription(Image, str(p("image_topic")), self._on_color, qos_profile_sensor_data)
         self.create_subscription(Image, str(p("depth_topic")), self._on_depth, qos_profile_sensor_data)
         self.create_subscription(CameraInfo, str(p("camera_info_topic")), self._on_info, qos_profile_sensor_data)
@@ -111,11 +111,11 @@ class HandEyeCalibrate(Node):
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
         self.get_logger().info(
-            f"แปะป้าย ArUco id {self.marker_id} ({self.size * 1000:.0f} mm) บนมือ แล้วพาแขนไป {self.target} ท่า "
-            f"ทั่วพื้นที่ทำงาน (หมุนข้อมือหลายมุม) หยุดค้างท่าละ ~2 วินาที · วัดตำแหน่งป้ายแบบ {self.mode}"
-            + (" (ป้ายต้องห่างกล้อง 0.6-1.0 m)" if self.mode == "depth" else ""))
+            f"Stick ArUco marker id {self.marker_id} ({self.size * 1000:.0f} mm) on the hand, then move the arm to {self.target} poses "
+            f"across the workspace (rotate the wrist to several angles), hold each pose ~2 s · marker measured by {self.mode}"
+            + (" (marker must be 0.6-1.0 m from the camera)" if self.mode == "depth" else ""))
 
-    # ---------- รับข้อมูล ----------
+    # ---------- inputs ----------
     def _on_color(self, msg):
         with self._lock:
             self._color = msg
@@ -134,7 +134,7 @@ class HandEyeCalibrate(Node):
             self._joints.append((time.monotonic(), list(msg.name), np.array(msg.position, float)))
 
     def arm_still(self, window=1.0, tol=0.002):
-        """แขนนิ่งมาอย่างน้อย window วินาที (ทุกข้อขยับไม่เกิน tol rad) -> (ชื่อข้อต่อ, มุม) หรือ None"""
+        """Arm has been still for at least window s (every joint moved less than tol rad) -> (joint names, angles) or None"""
         with self._lock:
             js = list(self._joints)
         now = time.monotonic()
@@ -146,12 +146,12 @@ class HandEyeCalibrate(Node):
             return None
         return recent[-1][1], recent[-1][2]
 
-    # ---------- วัดตำแหน่งป้าย ----------
+    # ---------- marker measurement ----------
     def measure(self, corners, color_msg, depth_msg):
-        """ป้ายในเฟรมกล้อง: รังสีผ่านจุดกลางป้าย ตัดกับระนาบที่ depth วัดได้บนแผ่นป้าย (ส่วนสีดำ depth มองไม่เห็น)
-        -> (p_depth หรือ None, p_pnp, ข้อความสาเหตุถ้าวัดไม่ได้)"""
+        """Marker in the camera frame: ray through the marker center hits the plane depth measures on the marker sheet (depth can't see the black part)
+        -> (p_depth or None, p_pnp, reason text if it can't be measured)"""
         c = corners.reshape(4, 2).astype(np.float64)
-        # จุดกลางป้าย = จุดตัดเส้นทแยง (ถูกกว่าค่าเฉลี่ยมุมเมื่อป้ายเอียง)
+        # marker center = diagonal intersection (more correct than the corner mean when the marker is tilted)
         d1, d2 = c[2] - c[0], c[3] - c[1]
         s = np.linalg.solve(np.column_stack([d1, -d2]), c[1] - c[0])[0]
         center = c[0] + s * d1
@@ -162,7 +162,7 @@ class HandEyeCalibrate(Node):
                 or (depth_msg.width, depth_msg.height) != (color_msg.width, color_msg.height)):
             return None, p_pnp, "depth not registered"
         depth = np.frombuffer(depth_msg.data, np.uint16).reshape(depth_msg.height, depth_msg.step // 2)
-        mask = np.zeros(depth.shape, np.uint8)  # ป้าย + ขอบขาวรอบๆ (ขยาย 1.1 เท่าจากจุดกลาง ให้ยังอยู่บนแผ่นป้าย)
+        mask = np.zeros(depth.shape, np.uint8)  # marker + white border around it (scaled 1.1x from the center, so it stays on the marker sheet)
         cv2.fillConvexPoly(mask, np.round(center + 1.1 * (c - center)).astype(np.int32), 1)
         vs, us = np.nonzero((mask > 0) & (depth[:, :depth_msg.width] > 0))
         if len(us) < 40:
@@ -184,7 +184,7 @@ class HandEyeCalibrate(Node):
                 return False
         return True
 
-    # ---------- วนหลัก ----------
+    # ---------- main loop ----------
     def _loop(self):
         prev = None
         last_status, last_log = None, 0.0
@@ -192,7 +192,7 @@ class HandEyeCalibrate(Node):
         while self._running:
             if not self._new.wait(timeout=1.0):
                 continue
-            # ไม่ต้องทุกเฟรม (กล้อง 30 fps) — แขนต้องนิ่งอยู่แล้ว ทำแค่ rate ครั้ง/วินาที กิน CPU น้อยลงมาก
+            # not every frame (camera is 30 fps) — the arm must be still anyway, so only rate times/s, far less CPU
             time.sleep(max(0.0, period - (time.monotonic() - last_proc)))
             last_proc = time.monotonic()
             with self._lock:
@@ -228,7 +228,7 @@ class HandEyeCalibrate(Node):
                         R, t = tf_to_mat(self.tf_buffer.lookup_transform(self.base, self.tool, Time()))
                     except TransformException as e:
                         status = "NO ARM TF (arm start?)"
-                        self.get_logger().warning(f"ไม่มี TF {self.base} -> {self.tool}: {e}",
+                        self.get_logger().warning(f"No TF {self.base} -> {self.tool}: {e}",
                                                   throttle_duration_sec=5.0)
                     else:
                         if not self._is_new_pose(R, t):
@@ -237,19 +237,19 @@ class HandEyeCalibrate(Node):
                             self.samples.append({"p": p, "p_pnp": p_pnp, "p_depth": p_depth, "R": R, "t": t,
                                                  "names": still[0], "joints": still[1]})
                             status, color = "CAPTURED", (0, 255, 0)
-                            cmp = ("ไม่มี depth (ใกล้เกิน)" if p_depth is None else
-                                   f"depth ต่างจาก PnP {1000 * np.linalg.norm(p_depth - p_pnp):.0f} mm")
+                            cmp = ("no depth (too close)" if p_depth is None else
+                                   f"depth differs from PnP by {1000 * np.linalg.norm(p_depth - p_pnp):.0f} mm")
                             self.get_logger().info(
-                                f"เก็บท่า {len(self.samples)}/{self.target}: ป้ายห่าง {np.linalg.norm(p):.3f} m "
+                                f"Captured pose {len(self.samples)}/{self.target}: marker {np.linalg.norm(p):.3f} m away "
                                 f"({cmp}) · link_6 ({t[0]:+.3f}, {t[1]:+.3f}, {t[2]:+.3f}) m")
                             if len(self.samples) >= self.target:
                                 self._calibrate()
                 prev = found
             else:
                 prev = None
-            # บอกสถานะใน terminal ด้วยเมื่อเปลี่ยน (ไม่ถี่เกิน 2 วินาที) — ดูได้แม้ไม่มีหน้าต่าง
+            # also print the status in the terminal when it changes (at most every 2 s) — visible even without a window
             if status != last_status and time.monotonic() - last_log > 2.0 and status != "CAPTURED":
-                self.get_logger().info(f"สถานะ: {status} {info}")
+                self.get_logger().info(f"Status: {status} {info}")
                 last_status, last_log = status, time.monotonic()
             if self.show:
                 self._draw(bgr, status, color, info)
@@ -266,18 +266,18 @@ class HandEyeCalibrate(Node):
         for i, t in enumerate(lines):
             cv2.putText(bgr, t, (6, 22 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                         color if i == 0 else (255, 255, 255), 1, cv2.LINE_AA)
-        cv2.imshow("Hand-eye calibration (Ctrl+C in terminal to quit)", bgr)  # ขนาดจริง (ขยายแล้วเปลือง CPU)
+        cv2.imshow("Hand-eye calibration (Ctrl+C in terminal to quit)", bgr)  # actual size (scaling up costs CPU)
         cv2.waitKey(1)
 
-    # ---------- คำนวณ + บันทึก ----------
+    # ---------- solve + save ----------
     def _calibrate(self):
         P = np.array([s["p"] for s in self.samples])
         Rs = np.array([s["R"] for s in self.samples])
         ts = np.array([s["t"] for s in self.samples])
         R, t, m, res = hand_eye.solve(P, Rs, ts)
-        keep = res <= max(3 * np.median(res), 0.01)   # ตัดท่าที่คลาดผิดปกติ (เช่น depth พลาด) แล้วคำนวณใหม่
+        keep = res <= max(3 * np.median(res), 0.01)   # drop outlier poses (e.g. depth misread) and solve again
         if not keep.all() and keep.sum() >= 8:
-            self.get_logger().info(f"ตัดท่าที่คลาดผิดปกติ {int((~keep).sum())} ท่า แล้วคำนวณใหม่")
+            self.get_logger().info(f"Dropped {int((~keep).sum())} outlier poses, solving again")
             R, t, m, res = hand_eye.solve(P[keep], Rs[keep], ts[keep])
             self.samples = [s for s, k in zip(self.samples, keep) if k]
         rms = 1000 * float(np.sqrt(np.mean(res ** 2)))
@@ -285,41 +285,41 @@ class HandEyeCalibrate(Node):
         diffs = [np.linalg.norm(s["p_depth"] - s["p_pnp"]) for s in self.samples if s["p_depth"] is not None]
         pnp_mm = 1000 * float(np.median(diffs)) if diffs else float("nan")
         self.get_logger().info(
-            f"คำนวณได้: คลาดเฉลี่ย {rms:.1f} mm (มากสุด {1000 * res.max():.1f}) จาก {len(self.samples)} ท่า · "
-            f"ป้ายอยู่ห่าง link_6 {100 * np.linalg.norm(m):.1f} cm · ท่ากระจาย {100 * sp:.0f} cm ข้อมือหมุน {ang:.0f}° · "
-            f"depth vs PnP ต่างกลางๆ {pnp_mm:.0f} mm ({len(diffs)} ท่าที่ depth วัดได้)")
-        try:  # ไดรเวอร์กล้องส่ง camera_link -> camera_color_optical_frame เอง -> หาท่าของ camera_link ในฐานแขน
+            f"Result: mean error {rms:.1f} mm (max {1000 * res.max():.1f}) from {len(self.samples)} poses · "
+            f"marker {100 * np.linalg.norm(m):.1f} cm from link_6 · pose spread {100 * sp:.0f} cm, wrist rotation {ang:.0f}° · "
+            f"depth vs PnP median difference {pnp_mm:.0f} mm ({len(diffs)} poses with depth)")
+        try:  # the camera driver publishes camera_link -> camera_color_optical_frame itself -> find the camera_link pose in the arm base
             R_lo, t_lo = tf_to_mat(self.tf_buffer.lookup_transform(self.mount, self._optical_frame(), Time()))
         except TransformException as e:
-            self.get_logger().error(f"ไม่มี TF {self.mount} -> optical frame ({e}) — บันทึกไม่ได้")
+            self.get_logger().error(f"No TF {self.mount} -> optical frame ({e}) — can't save")
             self.result = ("NO CAMERA TF - see terminal", (0, 0, 255))
             return
         R_bl = R @ R_lo.T
         t_bl = t - R_bl @ t_lo
         bad = []
         if rms > MAX_RMS_MM:
-            bad.append(f"คลาดเฉลี่ย {rms:.1f} mm เกิน {MAX_RMS_MM:.0f}")
+            bad.append(f"mean error {rms:.1f} mm over {MAX_RMS_MM:.0f}")
         if ang < MIN_ANGLE_DEG:
-            bad.append(f"ข้อมือหมุนต่างกันแค่ {ang:.0f}° (ต้อง > {MIN_ANGLE_DEG:.0f}°)")
+            bad.append(f"wrist rotation varies only {ang:.0f}° (needs > {MIN_ANGLE_DEG:.0f}°)")
         if np.linalg.norm(m) > 0.3:
-            bad.append(f"ป้ายห่าง link_6 ถึง {100 * np.linalg.norm(m):.0f} cm — ผิดปกติ")
+            bad.append(f"marker is {100 * np.linalg.norm(m):.0f} cm from link_6 — abnormal")
         path = self.out + (".rejected" if bad else "")
         self._write_yaml(path, R_bl, t_bl, m, rms)
-        # ข้อมูลดิบไว้วิเคราะห์ทีหลัง (ผลไม่ผ่านจะได้หาสาเหตุได้ ไม่ต้องเดา) + ท่าที่คลาดมากสุด
+        # raw data for later analysis (so a failed result can be diagnosed, not guessed) + the worst poses
         np.savez(path + ".samples.npz", P=np.array([s["p"] for s in self.samples]),
                  Rs=np.array([s["R"] for s in self.samples]), ts=np.array([s["t"] for s in self.samples]),
                  joints=np.array([s["joints"] for s in self.samples]), names=np.array(self.samples[0]["names"]),
                  res=res, size=self.size)
         worst = np.argsort(res)[::-1][:5]
-        self.get_logger().info("ท่าที่คลาดมากสุด: " + ", ".join(f"#{i + 1} {1000 * res[i]:.0f} mm" for i in worst)
-                               + f" · ข้อมูลดิบ {path}.samples.npz")
+        self.get_logger().info("Worst poses: " + ", ".join(f"#{i + 1} {1000 * res[i]:.0f} mm" for i in worst)
+                               + f" · raw data {path}.samples.npz")
         if bad:
-            self.get_logger().error(f"ไม่ใช้ผลนี้ ({' · '.join(bad)}) — เก็บไว้ดูที่ {path} · ทำใหม่: ท่าให้กระจาย"
-                                    "ทั้งซ้าย/ขวา/ใกล้/ไกล/สูง/ต่ำ และหมุนข้อมือหลายมุม")
+            self.get_logger().error(f"Result NOT used ({' · '.join(bad)}) — kept for review in {path} · redo: spread the poses "
+                                    "left/right/near/far/high/low, and rotate the wrist to several angles")
             self.result = ("REJECTED - see terminal", (0, 0, 255))
         else:
-            self.get_logger().info(f"บันทึกแล้ว: {path} · ใช้งาน: colcon build --symlink-install --packages-select "
-                                   "humanoi_description แล้วเปิด yolo.launch.py ใหม่ · กด Ctrl+C ออกได้")
+            self.get_logger().info(f"Saved: {path} · to use it: colcon build --symlink-install --packages-select "
+                                   "humanoi_description, then restart yolo.launch.py · press Ctrl+C to exit")
             self.result = (f"DONE rms {rms:.1f} mm - Ctrl+C", (0, 255, 0))
 
     def _optical_frame(self):
@@ -331,17 +331,17 @@ class HandEyeCalibrate(Node):
         names = self.samples[0]["names"]
         poses = "\n".join("  - [" + ", ".join(f"{v:.5f}" for v in s["joints"]) + "]" for s in self.samples)
         text = (
-            f"# ตำแหน่งกล้อง Astra Pro เทียบกับฐานแขนซ้าย — humanoi_vision hand_eye_calibrate "
-            f"{time.strftime('%Y-%m-%d %H:%M %Z')} จาก {len(self.samples)} ท่า\n"
-            f"# คลาดเฉลี่ย {rms:.1f} mm · ป้าย ArUco {self.size * 1000:.0f} mm · วัดป้ายแบบ {self.mode}"
+            f"# Astra Pro camera position relative to the left arm base — humanoi_vision hand_eye_calibrate "
+            f"{time.strftime('%Y-%m-%d %H:%M %Z')} from {len(self.samples)} poses\n"
+            f"# mean error {rms:.1f} mm · ArUco marker {self.size * 1000:.0f} mm · marker measured by {self.mode}"
             f" · depth_offset {self.depth_offset:.3f} m\n"
-            f"# yolo.launch.py ส่งเป็น TF {self.base} -> {self.mount} (ไดรเวอร์กล้องต่อจาก {self.mount} ไปเอง)\n"
+            f"# yolo.launch.py publishes this as the TF {self.base} -> {self.mount} (the camera driver continues from {self.mount} itself)\n"
             f"parent_frame: {self.base}\nchild_frame: {self.mount}\n"
             f"x: {t[0]:.5f}\ny: {t[1]:.5f}\nz: {t[2]:.5f}\n"
             f"qx: {q[0]:.6f}\nqy: {q[1]:.6f}\nqz: {q[2]:.6f}\nqw: {q[3]:.6f}\n"
             f"rms_mm: {rms:.2f}\n"
             f"marker_in_{self.tool}: [{m[0]:.4f}, {m[1]:.4f}, {m[2]:.4f}]\n"
-            f"# ท่าที่ใช้ (มุมข้อต่อ rad) — ไว้ให้แขนเดินซ้ำเองตอน calibrate ใหม่\n"
+            f"# poses used (joint angles rad) — so the arm can replay them itself when recalibrating\n"
             f"joint_names: [{', '.join(names)}]\nposes:\n{poses}\n")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
@@ -351,7 +351,7 @@ class HandEyeCalibrate(Node):
         self._new.set()
         try:
             self._worker.join(timeout=5.0)
-        except KeyboardInterrupt:  # Ctrl+C ซ้ำระหว่างรอปิด — ไม่ต้องโชว์ traceback
+        except KeyboardInterrupt:  # second Ctrl+C while shutting down — no need to show a traceback
             pass
 
 

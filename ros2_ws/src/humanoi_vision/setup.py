@@ -19,7 +19,7 @@ setup(
     zip_safe=True,
     maintainer="User",
     maintainer_email="nayzalovehrk@gmail.com",
-    description="YOLO บนการ์ด Hailo-10H ตรวจจับวัตถุจากภาพสีของกล้อง Astra Pro",
+    description="YOLO object detection on the Hailo-10H card from the Astra Pro camera's color image",
     license="MIT",
     tests_require=["pytest"],
     entry_points={

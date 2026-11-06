@@ -1,89 +1,89 @@
-# แขน AR4 + หยิบกล่องตามกล้อง — สถานะ 26 ต.ค. 2026
+# AR4 arm + camera-guided tray pick — status 26 Oct 2026
 
-สรุประบบที่ใช้อยู่ตอนนี้: ค่าชดเชยศูนย์ข้อต่อ (ตัวเลขในโปรแกรม = มุมจริง), สอนท่าจับกล่องแบบทางลัด,
-และตัวหยิบกล่องตามที่กล้องเห็น — ทั้งหมดรันบน Pi (`arm ...`) โค้ดอยู่ใน repo นี้ + `humanoi-ar4-arm`
+Summary of the system currently in use: joint zero trim (numbers in programs = true angles), shortcut grasp-pose teaching for the tray,
+and a tray picker driven by what the camera sees — all running on the Pi (`arm ...`), code in this repo + `humanoi-ar4-arm`
 
-## 1. ค่าชดเชยศูนย์ข้อต่อ (zero trims)
+## 1. Joint zero trim (zero trims)
 
-ตำแหน่งข้อต่อมาจากการนับ step จากลิมิตสวิตช์ (ไม่มี encoder) ตัวเลขที่นับได้คลาดจากมุมจริงข้อละหลายองศา
-แก้ที่บอร์ด: เฟิร์มแวร์ **AR4_ROS2_seq v3** เก็บค่าชดเชยใน EEPROM — มุมที่รายงาน = มุมที่นับได้ + ค่าชดเชย,
-มุมที่สั่งลบค่าชดเชยก่อนหมุน · calibrate / ท่าพัก / ช่วงหมุนจริงไม่เปลี่ยน
+Joint positions come from counting steps from the limit switches (no encoders), so the counted values were off from the true angle by several degrees per joint
+Fixed on the board: firmware **AR4_ROS2_seq v3** stores the trims in EEPROM — reported angle = counted angle + trim,
+commanded angles have the trim subtracted before moving · calibration / rest pose / actual range of motion are unchanged
 
-| แขน | อ่านได้ตอนจัดตรงด้วยระดับน้ำ (J1..J6) | ค่าชดเชยในบอร์ด |
+| Arm | Reading when leveled with a spirit level (J1..J6) | Trim on the board |
 |---|---|---|
-| ซ้าย | 7, 2, 0, 7, −19, −15 | −7, −2, 0, −7, +19, +15 |
-| ขวา | 6, 12, 0, 3, 14, −15 | −6, −12, 0, −3, −14, +15 |
+| Left | 7, 2, 0, 7, −19, −15 | −7, −2, 0, −7, +19, +15 |
+| Right | 6, 12, 0, 3, 14, −15 | −6, −12, 0, −3, −14, +15 |
 
-วิธีวัด: จัดข้อนั้นให้ตรงด้วยระดับน้ำ อ่านค่าในโปรแกรม r → ค่าชดเชย = **−r**
+How to measure: level the joint with a spirit level and read the value r in the program → trim = **−r**
 
-- ค่าทั้งหมดอยู่ที่เดียว: `ar4_ws/src/ar_dual/config/zero_trims.yaml` (repo `humanoi-ar4-arm`)
-  - ลิมิตข้อต่อในโมเดล / ros2_control / `ar_program` เลื่อนตามค่านี้ (ช่วงหมุนจริงเท่าเดิม)
-  - `after_calibrate`: หลัง `arm calibrate` ข้อ 1, 2, 4, 5, 6 หมุนต่อไปท่าตรง (0°) — ท่า rest ใน MoveIt ก็เป็นท่านี้
-- `arm zero <left|right>` เขียนค่าจากไฟล์ลงบอร์ด · `arm start` ไม่ยอมเปิดถ้าบอร์ดไม่ตรงกับไฟล์
-- **แฟลชบอร์ดใหม่ = EEPROM ถูกล้าง** (ชื่อแขน ทิศมอเตอร์ ค่าชดเชย) → ตั้งชื่อคืน (`ar_ports.py --name <port> left`)
-  แล้ว `arm zero <แขน>` · ไม่ต้อง calibrate ใหม่ถ้าบอร์ดไม่ได้รีบูต
-- เปลี่ยนค่าชดเชย = ท่าที่สอนไว้ของแขนนั้นต้องเลื่อนตาม (ทุกข้อพร้อมกัน บันทึกครั้งเดียว) ไม่งั้นท่าเดิมไปผิดที่
+- All values live in one place: `ar4_ws/src/ar_dual/config/zero_trims.yaml` (repo `humanoi-ar4-arm`)
+  - Joint limits in the model / ros2_control / `ar_program` shift by these values (actual range of motion stays the same)
+  - `after_calibrate`: after `arm calibrate`, J1, J2, J4, J5, J6 continue to the straight pose (0°) — the rest pose in MoveIt is this pose too
+- `arm zero <left|right>` writes the values from the file to the board · `arm start` refuses to start if the board doesn't match the file
+- **Reflashing a board = EEPROM wiped** (arm name, motor directions, trims) → restore the name (`ar_ports.py --name <port> left`)
+  then `arm zero <arm>` · no recalibration needed if the board wasn't rebooted
+- Changing a trim = that arm's taught poses must shift to match (all joints together, saved once), otherwise existing poses go to the wrong place
 
-## 2. หยิบกล่องตามกล้อง
+## 2. Camera-guided tray pick
 
-กล่อง 26.5×23.5×10 cm หูกล่อง 1×1 cm ด้านยาว · ป้าย ArUco id 1 ขนาด 120 mm แปะกลางพื้นกล่อง
-(`docs/calibration/aruco_tray_id1_120mm.pdf`) · กล้อง Astra Pro ใต้คาง
+Tray 26.5×23.5×10 cm, 1×1 cm handles on the long sides · ArUco marker id 1, 120 mm, stuck in the middle of the tray floor
+(`docs/calibration/aruco_tray_id1_120mm.pdf`) · Astra Pro camera under the chin
 
-![ภาพจาก arm tray: กล่อง + ป้าย, ตำแหน่ง, ความนิ่ง](calibration/tray_detector_view.jpg)
+![View from arm tray: tray + marker, position, stability](calibration/tray_detector_view.jpg)
 
 ```
-arm start left        ระบบแขน
-arm player            ตัวคุมมือ (นิ้ว tray_grip0 / tray_grip)
-arm tray              กล้อง + หาตำแหน่งกล่อง (/tray/pose)
-arm tray-teach        สอน (ครั้งเดียว)
-arm tray-pick         หยิบ
+arm start left        arm system
+arm player            hand controller (fingers tray_grip0 / tray_grip)
+arm tray              camera + tray finder (/tray/pose)
+arm tray-teach        teach (once)
+arm tray-pick         pick
 ```
 
-### สอน — `arm tray-teach` (วิธี "ทางลัด")
+### Teach — `arm tray-teach` (the "shortcut" method)
 
-ไม่ต้องรู้ตำแหน่งกล้อง: ใช้แค่ทิศกล้องเทียบแขน + ท่าจับจริงที่สอนไว้ แล้วเลื่อนมือตามระยะที่กล่องเลื่อน
+No need to know the camera position: it uses only the camera's orientation relative to the arm + real taught grasp poses, then shifts the hand by however far the tray moved
 
-1. **ท่าแตะ 4–6 ครั้ง (Enter)**: ปลายนิ้วแตะจุดเดิมบนกล่อง **ข้อมือมุมเดิมทุกครั้ง** (ใน RViz ลากแค่ลูกศรเลื่อน)
-   ระหว่างครั้งเลื่อนกล่อง 3–7 cm สองทิศ ไม่หมุนกล่อง → ได้ทิศกล้องเทียบแขน (ครั้งที่ข้อมือ/กล่องหมุน ไม่ถูกใช้เอง)
-2. **ท่าจับจริง (g)**: กล่องที่ตำแหน่งปกติ นิ้ว `tray_grip` จับหูกล่อง · สอนเพิ่มตอนกล่องเลื่อน = ครอบคลุมกว้างขึ้น
-   และจะเห็นว่าท่าที่ 2 ทายจากท่าที่ 1 คลาดกี่ mm (ความแม่นจริง)
-3. **w** บันทึก `humanoi_description/config/tray_grasp_left.yaml`
+1. **Touch poses, 4–6 times (Enter)**: the fingertip touches the same spot on the tray, **with the wrist at the same angle every time** (in RViz drag only the translation arrows)
+   Between touches, move the tray 3–7 cm in two directions without rotating it → gives the camera orientation relative to the arm (touches where the wrist/tray rotated are dropped automatically)
+2. **Real grasp pose (g)**: tray in its normal position, fingers in `tray_grip` holding the tray handle · teaching more with the tray moved = wider coverage,
+   and shows how many mm pose 2 predicted from pose 1 is off (the real accuracy)
+3. **w** saves `humanoi_description/config/tray_grasp_left.yaml`
 
-ผลตอนนี้: ท่าแตะ 5 ครั้ง ทิศกล้องแกว่ง ±3.9° · 2 ท่าจับ — ท่าที่ 2 ทายจากท่าที่ 1 คลาด **5.5 mm** (กล่องเลื่อน 32 mm หมุน 3°)
+Current result: 5 touch poses, camera orientation varies ±3.9° · 2 grasp poses — pose 2 predicted from pose 1 is off by **5.5 mm** (tray moved 32 mm, rotated 3°)
 
-### หยิบ — `arm tray-pick`
+### Pick — `arm tray-pick`
 
-`Enter` ดูแผน (ยังไม่ขยับ) → `y` หยิบ · `r` วางคืนที่เดิม · `h <cm>` ยกที่จับขึ้น/ลง (เก็บในไฟล์) · `q` ออก ·
-Ctrl+C ระหว่างแขนขยับ = หยุด
+`Enter` shows the plan (no motion yet) → `y` pick · `r` put it back where it was · `h <cm>` raise/lower the grasp point (saved to the file) · `q` quit ·
+Ctrl+C while the arm is moving = stop
 
-1. นิ้ว `tray_grip0` → 2. ข้อมือไปรอเหนือที่จับ 8 cm → 3. ลงเส้นตรงตั้งฉากพื้นกล่อง → 4. นิ้ว `tray_grip`
-→ 5. ยกขึ้นเส้นตรงแล้วค้างไว้
+1. Fingers `tray_grip0` → 2. wrist moves to wait 8 cm above the grasp point → 3. straight-line descent perpendicular to the tray floor → 4. fingers `tray_grip`
+→ 5. straight-line lift, then hold
 
-- ที่จับ = ท่าจับที่สอน (ตัวที่กล่องวางใกล้สุด) + ทิศกล้อง × (ป้ายตอนนี้ − ป้ายตอนสอน) ข้อมือมุมเดิม
-- IK คำนวณเองจากโมเดลแขนที่ระบบใช้ (`humanoi_vision/arm_chain.py`) ไม่ต้องเปิด MoveIt · เช็ก FK เทียบ TF ทุกครั้ง
-- ไม่หยิบเมื่อ: กล่องห่างท่าที่สอนเกิน 8 cm / หมุนเกิน 4° · ข้อมือเริ่มต่ำกว่าจุดรอ · ตัวเล่นโปรแกรมกำลังเล่น · ไม่มีตัวคุมมือ
-- ยกขึ้นตรงๆ โดยข้อมือคงมุม ข้อ 5 พับจนชนลิมิต → ยก/รอได้เท่าที่ไปถึง (ตอนนี้ ~9–10 cm) ต่ำกว่า 4 cm ไม่หยิบ
-- `grasp_offset_up` = 0.5 cm (หยิบจริงครั้งแรกจับต่ำไปนิด) — `tray-teach` บันทึกใหม่ไม่ล้างค่านี้
+- Grasp point = taught grasp pose (the one whose tray position is closest) + camera orientation × (marker now − marker at teach time), wrist at the same angle
+- IK is computed in-house from the arm model the system uses (`humanoi_vision/arm_chain.py`), no MoveIt needed · FK is checked against TF every time
+- Won't pick when: the tray is more than 8 cm from the taught pose / rotated more than 4° · the wrist starts below the approach point · the program player is playing · no hand controller
+- Lifts straight up with the wrist angle fixed; J5 folds until it hits its limit → lift/approach only as far as it can reach (currently ~9–10 cm); below 4 cm it won't pick
+- `grasp_offset_up` = 0.5 cm (the first real pick gripped slightly too low) — saving again with `tray-teach` doesn't clear this value
 
-ทดสอบบน PC กับแขนจำลอง (ar_dual mock + controller จริง): ข้อมือถึงจุดจับที่คำนวณ คลาด 0.05 mm,
-ลงเป็นเส้นตรง เบี้ยว < 0.1 mm · หยิบจริงครั้งแรก 26 ต.ค. จับได้
+Tested on the PC with simulated arms (ar_dual mock + real controllers): wrist reaches the computed grasp point within 0.05 mm,
+straight-line descent deviates < 0.1 mm · first real pick on 26 Oct succeeded
 
-## 3. ยังไม่ได้ทำ / ข้อควรรู้
+## 3. Not done yet / notes
 
-- **ชดเชยกล่องหมุนไม่ได้** (วิธีทางลัดไม่รู้ตำแหน่งกล้อง) — วางกล่องให้ตรง (ทำที่กั้น/เทปบนโต๊ะ)
-- `camera_to_left_arm.yaml` บน Pi เป็นผลเก่า (22 ต.ค.) ที่ผิด — ตัวหยิบไม่ใช้ แต่ `/tray/pose_arm` และตำแหน่งกล้องใน RViz
-  ยังใช้ไฟล์นี้
-- แขนขวา: แฟลช v3 + ค่าชดเชยแล้ว ยังไม่ได้สอนท่าจับ · มือขวา (บอร์ด 5B91030501) ตัวคุมมือยังรองรับมือเดียว
-- จุด B (พาไปวาง) พักไว้ก่อน — พื้นที่จำกัด
-- แขนโหลดหนักตอนยื่นไกล (ข้อ 1 เคยรูด) — ความเร็วตั้งไว้ช้า: ข้อต่อ 0.15 rad/s, เส้นตรง 0.06 rad/s, เร่ง 0.08 rad/s²
+- **Can't compensate for a rotated tray** (the shortcut method doesn't know the camera position) — place the tray square (make a stop/tape marks on the table)
+- `camera_to_left_arm.yaml` on the Pi is an old, wrong result (22 Oct) — the picker doesn't use it, but `/tray/pose_arm` and the camera position in RViz
+  still use this file
+- Right arm: v3 flashed + trims set, grasp pose not taught yet · right hand (board 5B91030501): the hand controller still supports only one hand
+- Point B (carry and place) is on hold — limited space
+- The arm is heavily loaded when reaching far (the J1 belt has slipped before) — speeds are set low: joints 0.15 rad/s, straight lines 0.06 rad/s, acceleration 0.08 rad/s²
 
-## ไฟล์หลัก
+## Key files
 
-| ที่ | ไฟล์ |
+| Where | File |
 |---|---|
 | Humanoi | `ros2_ws/src/humanoi_vision/humanoi_vision/{tray.py, tray_detector.py, tray_teach.py, tray_pick.py, arm_chain.py}` |
-| Humanoi | `ros2_ws/src/humanoi_description/config/{tray_grasp_left.yaml, tray_teach_left.captures.npz}` (ข้อมูลที่สอนบน Pi) |
+| Humanoi | `ros2_ws/src/humanoi_description/config/{tray_grasp_left.yaml, tray_teach_left.captures.npz}` (teaching data from the Pi) |
 | Humanoi | `scripts/arm.sh` (`tray`, `tray-teach`, `tray-pick`, `zero`, `calibrate --arm`) |
-| ar4 | `firmware/AR4_ROS2_seq/AR4_ROS2_seq.ino` (v3, คำสั่ง `JZ`) · hex: `C:\ar4_fw\AR4_ROS2_seq\AR4_ROS2_seq_v3.hex` |
+| ar4 | `firmware/AR4_ROS2_seq/AR4_ROS2_seq.ino` (v3, `JZ` command) · hex: `C:\ar4_fw\AR4_ROS2_seq\AR4_ROS2_seq_v3.hex` |
 | ar4 | `ar4_ws/src/ar_dual/config/zero_trims.yaml`, `scripts/{ar_zero.py, ar_calibrate.py}`, `urdf/*.xacro` |
-| ar4 | `ar4_ws/src/ar_program/config/programs.yaml` (ท่า/โปรแกรมที่สอน — ตัวจริงอยู่บน Pi คัดลอกกลับก่อน commit) |
+| ar4 | `ar4_ws/src/ar_program/config/programs.yaml` (taught poses/programs — the live copy is on the Pi, copy it back before committing) |

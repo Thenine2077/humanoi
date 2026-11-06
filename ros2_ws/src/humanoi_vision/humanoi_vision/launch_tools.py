@@ -1,4 +1,4 @@
-"""ส่วนที่ launch หลายไฟล์ใช้ร่วมกัน"""
+"""Shared helpers used by several launch files"""
 import os
 
 import yaml
@@ -8,10 +8,10 @@ from launch_ros.actions import Node
 
 
 def camera_tf(context):
-    """TF ฐานแขน -> camera_link จากผล hand_eye_calibrate (ไม่มีไฟล์ = ข้าม แค่บอกใน log) — ใช้กับ OpaqueFunction"""
+    """TF arm base -> camera_link from the hand_eye_calibrate result (no file = skip, just say so in the log) — for OpaqueFunction"""
     path = LaunchConfiguration("camera_tf").perform(context)
     if not path or not os.path.exists(path):
-        return [LogInfo(msg=f"ยังไม่มีผล hand-eye ({path}) — พิกัดอยู่ในเฟรมกล้องอย่างเดียว")]
+        return [LogInfo(msg=f"No hand-eye result yet ({path}) — positions are in the camera frame only")]
     with open(path) as f:
         c = yaml.safe_load(f)
     args = []

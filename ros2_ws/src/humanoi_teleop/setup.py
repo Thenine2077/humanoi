@@ -15,7 +15,7 @@ setup(
     zip_safe=True,
     maintainer="User",
     maintainer_email="nayzalovehrk@gmail.com",
-    description="คีย์บอร์ด teleop สำหรับฐาน mecanum ของหุ่น Humanoi",
+    description="Keyboard teleop for the Humanoi robot's mecanum base",
     license="MIT",
     tests_require=["pytest"],
     entry_points={

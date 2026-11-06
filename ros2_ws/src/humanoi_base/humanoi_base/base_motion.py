@@ -1,12 +1,12 @@
-"""base_motion — สั่งฐาน mecanum วิ่งตามระยะ / หมุนตามมุม แล้วหยุด + lidar กันชน (ใช้ใน base_move และ humanoi_mission)
+"""base_motion — drive the mecanum base a set distance / turn a set angle, then stop + lidar guard (used by base_move and humanoi_mission)
 
-ฐานจริงคุมได้แค่ทิศ (relay) ความเร็วตั้งด้วยลูกบิด HW-687 → ส่ง /cmd_vel ไปทางที่ต้องการ แล้วตัดเมื่อเหลือระยะ
-stop_early (เผื่อไหลหลังตัด relay) · ระยะที่ไปได้วัดจาก odometry: ฐานจริง /wheel_odom (encoder), ซิม /odom
-กันชน: จุดจาก lidar ที่อยู่ในทางที่กำลังไป (กรอบตัวหุ่นยืดออกไป stop_dist) = หยุดรอจนโล่ง เกิน block_timeout = เลิก
-lidar เงียบ / odometry เงียบ / รีโมทแย่งคุม / สั่งหยุด (stop_event) = หยุดทันทีแล้วแจ้ง MoveError
-  (MoveError.done = ไปได้แล้วเท่าไหร่ — humanoi_mission show ใช้ทำต่อจากที่เหลือ)
-approach(): เข้าจอด — เดินหน้าจน lidar เห็นของข้างหน้าห่างขอบตัวหุ่นตามที่ตั้ง (หน้าโต๊ะ) ระหว่างนั้นบอกกันชน
-  ชั้น Mega (relay_bridge) ให้ลดระยะห้ามเดินหน้าชั่วคราวทาง /base_guard/dock (หยุดส่ง = กลับค่าเดิมเองใน 1 วิ)
+The real base only controls direction (relays); speed is set with the HW-687 knob → send /cmd_vel in the wanted direction, then cut it with
+stop_early left to go (allowing for coasting after the relays cut) · distance travelled comes from odometry: real base /wheel_odom (encoders), sim /odom
+Guard: lidar points in the path being driven (the robot's footprint extended by stop_dist) = stop and wait until clear; longer than block_timeout = give up
+lidar silent / odometry silent / RC remote takes over / stop requested (stop_event) = stop at once and raise MoveError
+  (MoveError.done = how far it got — humanoi_mission show uses it to carry on with the rest)
+approach(): docking — drive forward until the lidar sees the object ahead at the set gap from the robot's edge (table front); meanwhile it tells the
+  Mega-layer guard (relay_bridge) to shrink the forward no-go distance temporarily via /base_guard/dock (stop sending = back to normal by itself within 1 s)
 """
 import math
 import threading
@@ -21,45 +21,45 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from humanoi_base import lidar_mount
 
-# ทิศ -> (vx, vy, wz) หน่วย · turn = องศา บวก = หมุนซ้าย (ทวนเข็ม)
+# direction -> (vx, vy, wz) units · turn = degrees, positive = turn left (counter-clockwise)
 KINDS = {"forward": (1, 0, 0), "back": (-1, 0, 0), "left": (0, 1, 0), "right": (0, -1, 0), "turn": (0, 0, 1)}
-TH = {"forward": "เดินหน้า", "back": "ถอยหลัง", "left": "สไลด์ซ้าย", "right": "สไลด์ขวา", "turn": "หมุน"}
+TH = {"forward": "forward", "back": "backward", "left": "strafe left", "right": "strafe right", "turn": "turn"}
 
 DEFAULTS = {
-    "odom_topic": "/wheel_odom",   # ซิมใช้ /odom
+    "odom_topic": "/wheel_odom",   # sim uses /odom
     "cmd_topic": "/cmd_vel",
     "scan_topic": "/scan",
     "base_frame": "base_footprint",
-    "linear_speed": 0.2,           # m/s ที่ส่งใน /cmd_vel (ฐานจริงวิ่งตามลูกบิด — ใช้แค่ทิศ)
+    "linear_speed": 0.2,           # m/s sent in /cmd_vel (the real base runs at the knob speed — only the direction is used)
     "angular_speed": 0.5,          # rad/s
-    "expect_linear": 0.15,         # m/s ความเร็วจริงโดยประมาณ — ใช้คิดเวลาสูงสุด
+    "expect_linear": 0.15,         # m/s approximate real speed — used to compute the time limit
     "expect_angular": 0.4,         # rad/s
-    "stop_early": 0.03,            # m ตัดก่อนถึงเท่านี้ (ไหลต่อหลังตัด relay) — ปรับจากผลที่รายงาน
+    "stop_early": 0.03,            # m cut this much before the target (it coasts after the relays cut) — tune from the reported results
     "stop_early_deg": 3.0,
-    "guard": True,                 # false = ไม่ใช้ lidar (ทดสอบเท่านั้น)
-    "footprint": [0.265, 0.265, 0.2125, 0.2125],  # m จากกลางฐานไป หน้า หลัง ซ้าย ขวา (ยาวรวม 53, กว้างรวม 42.5 cm)
-    "stop_dist": 0.35,             # m ของในทางใกล้กว่านี้ (จากขอบตัวหุ่น) = หยุดรอ
-    "side_margin": 0.05,           # m กรอบทางกว้างกว่าตัวหุ่นข้างละเท่านี้
-    "rot_margin": 0.10,            # m ตอนหมุน: ของห่างวงกวาดมุมตัวหุ่นไม่ถึงเท่านี้ = หยุดรอ
-    "block_timeout": 15.0,         # s รอทางโล่งนานสุด
-    "clear_time": 1.0,             # s ทางต้องโล่งต่อเนื่องเท่านี้ก่อนไปต่อ
-    "settle": 0.8,                 # s หลังหยุด รอล้อนิ่งแล้วค่อยวัดผล
-    "sensor_timeout": 0.6,         # s odometry / lidar เงียบเกินนี้ = หยุด
-    "dock_early": 0.03,            # m เข้าจอด: ตัดก่อนถึงระยะจอดเท่านี้ (ไหลต่อ)
-    "dock_max_travel": 0.6,        # m เข้าจอด: เดินหน้าได้ไม่เกินนี้ (กันวิ่งเลยถ้า lidar เห็นผิดที่)
+    "guard": True,                 # false = no lidar (testing only)
+    "footprint": [0.265, 0.265, 0.2125, 0.2125],  # m from base centre to front, rear, left, right (total length 53, total width 42.5 cm)
+    "stop_dist": 0.35,             # m obstacle in the path closer than this (from the robot's edge) = stop and wait
+    "side_margin": 0.05,           # m the path box is this much wider than the robot on each side
+    "rot_margin": 0.10,            # m when turning: obstacle closer than this to the robot's corner sweep circle = stop and wait
+    "block_timeout": 15.0,         # s longest wait for the path to clear
+    "clear_time": 1.0,             # s the path must stay clear this long before moving on
+    "settle": 0.8,                 # s after stopping, wait for the wheels to settle before measuring
+    "sensor_timeout": 0.6,         # s odometry / lidar silent longer than this = stop
+    "dock_early": 0.03,            # m docking: cut this much before the docking gap (it coasts)
+    "dock_max_travel": 0.6,        # m docking: drive forward no more than this (in case the lidar sees the wrong thing)
 }
-DOCK_GUARD_MARGIN = 0.03           # m ระหว่างจอด กันชน Mega ห้ามเดินหน้าเมื่อใกล้กว่า ระยะจอด - เท่านี้
+DOCK_GUARD_MARGIN = 0.03           # m while docking, the Mega guard blocks forward when closer than the docking gap minus this
 
 
 class MoveError(Exception):
-    """หยุดก่อนถึง — done/target/kind ตั้งให้เมื่อออกตัวไปแล้ว (หน่วยเดียวกับผลของ move: m หรือ rad)"""
+    """Stopped before the target — done/target/kind are set once it has started moving (same units as move's result: m or rad)"""
     done = None
     target = None
     kind = None
 
 
 def declare(node, prefix="base."):
-    """ประกาศพารามิเตอร์ของฐาน (prefix base.) แล้วคืน dict ค่าที่ใช้"""
+    """Declare the base parameters (prefix base.) and return a dict of the values"""
     out = {}
     for k, v in DEFAULTS.items():
         node.declare_parameter(prefix + k, v)
@@ -76,7 +76,7 @@ def wrap(a):
 
 
 def scan_to_points(msg, tx, ty, tyaw):
-    """จุดจาก LaserScan -> [(x, y)] ในเฟรมฐาน (lidar อยู่ที่ tx, ty หันไป tyaw)"""
+    """Points from a LaserScan -> [(x, y)] in the base frame (lidar at tx, ty, facing tyaw)"""
     c, s = math.cos(tyaw), math.sin(tyaw)
     pts = []
     a = msg.angle_min
@@ -89,9 +89,9 @@ def scan_to_points(msg, tx, ty, tyaw):
 
 
 def obstacle_gap(points, kind, footprint, side_margin, rot_margin):
-    """ระยะจากขอบตัวหุ่นถึงจุดใกล้สุดที่อยู่ในทางของการวิ่งแบบ kind (m) — ไม่มีจุดในทาง = None
-    points = [(x, y)] ในเฟรมฐาน · จุดในกรอบตัวหุ่นเอง (เสา แขน สาย) ไม่นับ
-    ตอนหมุน: ระยะเลยวงกวาดมุมตัวหุ่น ลบ rot_margin (≤ 0 = ชนแน่)"""
+    """Distance from the robot's edge to the nearest point in the path of a `kind` move (m) — no point in the path = None
+    points = [(x, y)] in the base frame · points inside the robot's own footprint (posts, arms, cables) are ignored
+    When turning: distance beyond the robot's corner sweep circle minus rot_margin (≤ 0 = will hit)"""
     f, b, l, r = footprint
     m = side_margin
     corner = math.hypot(max(f, b), max(l, r))
@@ -109,7 +109,7 @@ def obstacle_gap(points, kind, footprint, side_margin, rot_margin):
             if not -b - m <= x <= f + m:
                 continue
             gap = y - l if kind == "left" else -r - y
-        if gap < -0.5:  # อยู่ด้านหลังทางที่ไป
+        if gap < -0.5:  # behind the direction of travel
             continue
         best = gap if best is None else min(best, gap)
     return best
@@ -122,7 +122,7 @@ class BaseMotion:
         self.lock = threading.Lock()
         self.odom = None        # (t, x, y, yaw)
         self.scan = None        # (t, msg)
-        self.mode = None        # MODE ของ Mega จาก /motor_state (None = ไม่มี Mega เช่นในซิม)
+        self.mode = None        # Mega MODE from /motor_state (None = no Mega, e.g. in sim)
         self.stop_event = threading.Event()
         self.pub = node.create_publisher(Twist, self.cfg["cmd_topic"], 10)
         self.dock_pub = node.create_publisher(Float32, "/base_guard/dock", 10)
@@ -133,9 +133,9 @@ class BaseMotion:
             self.tf = Buffer()
             self.tf_listener = TransformListener(self.tf, node)
         self._tf_warned = False
-        self.mount = lidar_mount.load()  # ใช้ตอนไม่มี TF ของ lidar
+        self.mount = lidar_mount.load()  # used when there is no lidar TF
 
-    # ---------- รับข้อมูล ----------
+    # ---------- incoming data ----------
     def _on_odom(self, msg):
         p = msg.pose.pose
         with self.lock:
@@ -158,7 +158,7 @@ class BaseMotion:
 
     # ---------- lidar ----------
     def scan_points(self, msg):
-        """จุดจาก LaserScan ในเฟรมฐาน (ใช้ TF; ไม่มี TF = lidar ตั้งตามค่าใน lidar.launch.py)"""
+        """Points from a LaserScan in the base frame (uses TF; no TF = lidar position as set in lidar.launch.py)"""
         try:
             tf = self.tf.lookup_transform(self.cfg["base_frame"], msg.header.frame_id, Time())
             t, q = tf.transform.translation, tf.transform.rotation
@@ -166,14 +166,14 @@ class BaseMotion:
         except TransformException:
             if not self._tf_warned:
                 self._tf_warned = True
-                self.node.get_logger().warn(f"ไม่มี TF {self.cfg['base_frame']} -> {msg.header.frame_id} "
-                                            f"— ใช้ตำแหน่งใน lidar_mount.yaml (หน้ากลางฐาน {self.mount['x']:.3f} m "
-                                            f"หัน {self.mount['yaw_deg']:+.1f}°)")
+                self.node.get_logger().warn(f"no TF {self.cfg['base_frame']} -> {msg.header.frame_id} "
+                                            f"— using the position in lidar_mount.yaml ({self.mount['x']:.3f} m ahead of base centre, "
+                                            f"turned {self.mount['yaw_deg']:+.1f}°)")
             tx, ty, tyaw = self.mount["x"], self.mount["y"], self.mount["yaw"]
         return scan_to_points(msg, tx, ty, tyaw)
 
     def gap(self, kind):
-        """(ระยะของขวางในทาง หรือ None, lidar สดไหม)"""
+        """(gap to an obstacle in the path or None, is the lidar fresh)"""
         with self.lock:
             scan = self.scan
         if scan is None or time.monotonic() - scan[0] > self.cfg["sensor_timeout"]:
@@ -187,14 +187,14 @@ class BaseMotion:
             return False
         return gap < (0.0 if kind == "turn" else self.cfg["stop_dist"])
 
-    # ---------- สั่ง ----------
+    # ---------- commands ----------
     def send(self, vx=0.0, vy=0.0, wz=0.0):
         t = Twist()
         t.linear.x, t.linear.y, t.angular.z = float(vx), float(vy), float(wz)
         self.pub.publish(t)
 
     def halt(self, seconds=0.0):
-        """ส่งหยุดซ้ำๆ (relay_bridge หยุดเองถ้าเงียบ แต่หยุดทันทีดีกว่า)"""
+        """Send stop repeatedly (relay_bridge stops by itself when silent, but stopping right away is better)"""
         t_end = time.monotonic() + seconds
         while True:
             self.send()
@@ -207,7 +207,7 @@ class BaseMotion:
             return self.odom
 
     def wait_ready(self, timeout=5.0):
-        """รอ odometry + lidar + TF ของ lidar (โหนดเพิ่งเปิด ข้อความแรกอาจมาช้าเป็นวินาที)"""
+        """Wait for odometry + lidar + lidar TF (nodes just started, the first message can take seconds)"""
         t_end = time.monotonic() + timeout
         while time.monotonic() < t_end:
             o = self.pose()
@@ -216,19 +216,19 @@ class BaseMotion:
             scan_ok = not self.cfg["guard"] or (
                 scan is not None and time.monotonic() - scan[0] <= self.cfg["sensor_timeout"]
                 and (self.tf.can_transform(self.cfg["base_frame"], scan[1].header.frame_id, Time())
-                     or time.monotonic() > t_end - 1.0))  # ไม่มี TF จริงๆ ก็ไปต่อด้วยค่าตั้งต้น (เตือน)
+                     or time.monotonic() > t_end - 1.0))  # really no TF: carry on with the default values (warns)
             if o and time.monotonic() - o[0] <= self.cfg["sensor_timeout"] and scan_ok:
                 return
             time.sleep(0.05)
         o = self.pose()
         if not o or time.monotonic() - o[0] > self.cfg["sensor_timeout"]:
-            raise MoveError(f"ไม่มี odometry ที่ {self.cfg['odom_topic']} — เปิดฐาน (arm base) แล้ว encoder ต่อแล้วหรือยัง")
-        raise MoveError(f"ไม่มี lidar ที่ {self.cfg['scan_topic']} — เปิด lidar ก่อน (ฐานไม่วิ่งถ้าไม่มีตัวกันชน)")
+            raise MoveError(f"no odometry on {self.cfg['odom_topic']} — is the base running (arm base) and are the encoders connected?")
+        raise MoveError(f"no lidar on {self.cfg['scan_topic']} — start the lidar first (the base won't drive without the guard)")
 
     def move(self, kind, amount, log=print):
-        """วิ่ง/หมุนแล้วหยุด — kind ตาม KINDS, amount = m (turn = องศา ลบ = หมุนขวา) · คืนผลที่ทำได้จริง"""
+        """Drive/turn then stop — kind per KINDS, amount = m (turn = degrees, negative = turn right) · returns what was actually achieved"""
         if kind not in KINDS:
-            raise MoveError(f"ไม่รู้จัก '{kind}' — ใช้ {', '.join(KINDS)}")
+            raise MoveError(f"unknown '{kind}' — use {', '.join(KINDS)}")
         amount = float(amount)
         if kind != "turn" and amount < 0:
             kind, amount = {"forward": "back", "back": "forward", "left": "right", "right": "left"}[kind], -amount
@@ -237,7 +237,7 @@ class BaseMotion:
         if target <= 0:
             return {"kind": kind, "target": 0.0, "done": 0.0}
         if self.mode in ("RC", "DISARMED", "NO_SIGNAL"):
-            raise MoveError(f"Mega อยู่โหมด {self.mode} — ROS ขับไม่ได้ (รีโมทเปิด, SWA ลง, ปล่อยคันโยก)")
+            raise MoveError(f"Mega is in {self.mode} mode — ROS can't drive (needs: RC remote on, SWA down, sticks released)")
         self.stop_event.clear()
         self.wait_ready()
         dx, dy, dw = KINDS[kind]
@@ -258,7 +258,7 @@ class BaseMotion:
             state["turned"] += wrap(yaw - state["yaw"])
             state["yaw"] = yaw
             px, py = x - x0, y - y0
-            fx = math.cos(yaw0) * px + math.sin(yaw0) * py     # ในเฟรมตอนเริ่ม
+            fx = math.cos(yaw0) * px + math.sin(yaw0) * py     # in the start frame
             fy = -math.sin(yaw0) * px + math.cos(yaw0) * py
             if kind == "turn":
                 return sign * state["turned"], math.hypot(fx, fy), state["turned"]
@@ -272,40 +272,40 @@ class BaseMotion:
                 now = time.monotonic()
                 dt, last = now - last, now
                 if self.stop_event.is_set():
-                    raise MoveError("หยุดแล้ว (สั่งหยุด)")
+                    raise MoveError("stopped (stop requested)")
                 if self.mode in ("RC", "DISARMED", "NO_SIGNAL"):
-                    raise MoveError(f"หยุด — Mega เปลี่ยนเป็นโหมด {self.mode} (รีโมทแย่งคุม/ปลด ARM)")
+                    raise MoveError(f"stopped — Mega switched to {self.mode} mode (RC remote took over / disarmed)")
                 o = self.pose()
                 if now - o[0] > self.cfg["sensor_timeout"]:
-                    raise MoveError(f"odometry เงียบ ({self.cfg['odom_topic']}) — หยุด")
+                    raise MoveError(f"odometry silent ({self.cfg['odom_topic']}) — stopping")
                 done, side, turned = progress()
                 if done >= target - early:
                     break
                 if self.cfg["guard"]:
                     g, fresh = self.gap(kind)
                     if not fresh:
-                        raise MoveError(f"lidar เงียบ ({self.cfg['scan_topic']}) — หยุด")
+                        raise MoveError(f"lidar silent ({self.cfg['scan_topic']}) — stopping")
                     if self.blocked(g, kind):
                         clear_since = None
                         self.send()
                         if blocked_since is None:
                             blocked_since = now
-                            log(f"  ! มีของขวางทาง{TH[kind]} ห่าง {max(g, 0.0):.2f} m — หยุดรอ")
+                            log(f"  ! obstacle in the {TH[kind]} path {max(g, 0.0):.2f} m away — waiting")
                         if now - blocked_since > self.cfg["block_timeout"]:
-                            raise MoveError(f"ทางไม่โล่งนานเกิน {self.cfg['block_timeout']:.0f} วิ — เลิก "
-                                            f"(ไปได้ {self._fmt(kind, done)} จาก {self._fmt(kind, target)})")
+                            raise MoveError(f"path blocked for more than {self.cfg['block_timeout']:.0f} s — giving up "
+                                            f"(got {self._fmt(kind, done)} of {self._fmt(kind, target)})")
                         continue
                     if blocked_since is not None:
                         clear_since = clear_since or now
                         if now - clear_since < self.cfg["clear_time"]:
                             self.send()
                             continue
-                        log("  ทางโล่งแล้ว — ไปต่อ")
+                        log("  path clear — continuing")
                         blocked_since = None
                 moving_time += dt
                 if moving_time > limit:
-                    raise MoveError(f"ช้าผิดปกติ — {moving_time:.0f} วิแล้วไปได้แค่ {self._fmt(kind, done)} "
-                                    f"จาก {self._fmt(kind, target)} (ล้อหมุนไหม / Mega อยู่โหมด ROS ไหม)")
+                    raise MoveError(f"unusually slow — {moving_time:.0f} s and only {self._fmt(kind, done)} "
+                                    f"of {self._fmt(kind, target)} (are the wheels turning? / is Mega in ROS mode?)")
                 self.send(*twist)
         except MoveError as exc:
             err = exc
@@ -318,33 +318,33 @@ class BaseMotion:
         return {"kind": kind, "target": target, "done": done, "side": side, "turned": turned}
 
     def front_gap(self, seconds=1.0):
-        """ระยะของข้างหน้า (ค่ากลางช่วง seconds) จากขอบหน้าตัวหุ่น — None = ไม่เห็นอะไรในทางเดินหน้า"""
+        """Gap to the object ahead (median over `seconds`) from the robot's front edge — None = nothing seen in the forward path"""
         vals, t_end = [], time.monotonic() + seconds
         while time.monotonic() < t_end:
             g, fresh = self.gap("forward")
             if not fresh:
-                raise MoveError(f"ไม่มี lidar ที่ {self.cfg['scan_topic']}")
+                raise MoveError(f"no lidar on {self.cfg['scan_topic']}")
             vals.append(g)
             time.sleep(0.1)
         hits = sorted(v for v in vals if v is not None)
         return hits[len(hits) // 2] if len(hits) > len(vals) // 2 else None
 
     def approach(self, gap_target, max_travel=None, log=print):
-        """เข้าจอด: เดินหน้า (ความเร็วตามลูกบิด) จนของข้างหน้าห่างขอบตัวหุ่น gap_target m แล้วหยุด
-        ไม่เห็นอะไรข้างหน้าในระยะที่ไปถึง / ไปเกิน max_travel / ของหายจากหน้า = MoveError (จอดผิดที่ หันผิด)"""
+        """Docking: drive forward (at knob speed) until the object ahead is gap_target m from the robot's edge, then stop
+        nothing seen ahead within reach / past max_travel / object disappears from the front = MoveError (wrong spot, wrong heading)"""
         gap_target = float(gap_target)
         max_travel = float(self.cfg["dock_max_travel"] if max_travel is None else max_travel)
         if not self.cfg["guard"]:
-            raise MoveError("เข้าจอดต้องใช้ lidar (base.guard ปิดอยู่)")
+            raise MoveError("docking needs the lidar (base.guard is off)")
         if self.mode in ("RC", "DISARMED", "NO_SIGNAL"):
-            raise MoveError(f"Mega อยู่โหมด {self.mode} — ROS ขับไม่ได้ (รีโมทเปิด, SWA ลง, ปล่อยคันโยก)")
+            raise MoveError(f"Mega is in {self.mode} mode — ROS can't drive (needs: RC remote on, SWA down, sticks released)")
         self.stop_event.clear()
         self.wait_ready()
         g, _ = self.gap("forward")
         if g is None or g > gap_target + max_travel:
-            seen = "ไม่เห็นอะไร" if g is None else f"เห็นของห่าง {g:.2f} m"
-            raise MoveError(f"เข้าจอดไม่ได้ — ข้างหน้า{seen} (จอดต้องเห็นโต๊ะไม่เกิน {gap_target + max_travel:.2f} m) "
-                            "ฐานอยู่ผิดที่ หรือหันผิดทาง")
+            seen = "nothing seen" if g is None else f"object seen {g:.2f} m away"
+            raise MoveError(f"can't dock — ahead: {seen} (docking needs the table within {gap_target + max_travel:.2f} m) — "
+                            "the base is in the wrong spot or facing the wrong way")
         early = float(self.cfg["dock_early"])
         if g <= gap_target + early:
             return {"kind": "dock", "target": gap_target, "done": g, "travel": 0.0}
@@ -357,28 +357,28 @@ class BaseMotion:
 
         limit = max_travel / self.cfg["expect_linear"] * 2.0 + 5.0
         t0, err = time.monotonic(), None
-        log(f"  เข้าจอด: ข้างหน้าห่าง {g:.2f} m → จอดที่ {gap_target:.2f} m")
+        log(f"  docking: object ahead at {g:.2f} m → stopping at {gap_target:.2f} m")
         try:
             while True:
                 time.sleep(0.05)
                 self.dock_pub.publish(guard_dist)
                 if self.stop_event.is_set():
-                    raise MoveError("หยุดแล้ว (สั่งหยุด)")
+                    raise MoveError("stopped (stop requested)")
                 if self.mode in ("RC", "DISARMED", "NO_SIGNAL"):
-                    raise MoveError(f"หยุด — Mega เปลี่ยนเป็นโหมด {self.mode} (รีโมทแย่งคุม/ปลด ARM)")
+                    raise MoveError(f"stopped — Mega switched to {self.mode} mode (RC remote took over / disarmed)")
                 if time.monotonic() - self.pose()[0] > self.cfg["sensor_timeout"]:
-                    raise MoveError(f"odometry เงียบ ({self.cfg['odom_topic']}) — หยุด")
+                    raise MoveError(f"odometry silent ({self.cfg['odom_topic']}) — stopping")
                 g, fresh = self.gap("forward")
                 if not fresh:
-                    raise MoveError(f"lidar เงียบ ({self.cfg['scan_topic']}) — หยุด")
+                    raise MoveError(f"lidar silent ({self.cfg['scan_topic']}) — stopping")
                 if g is None:
-                    raise MoveError("ของข้างหน้าหายไประหว่างเข้าจอด — หยุด (โต๊ะถูกย้าย?)")
+                    raise MoveError("object ahead disappeared while docking — stopping (table moved?)")
                 if g <= gap_target + early:
                     break
                 if travel() > max_travel:
-                    raise MoveError(f"เดินหน้าไป {travel():.2f} m แล้วยังไม่ถึงระยะจอด — หยุด")
+                    raise MoveError(f"drove forward {travel():.2f} m and still not at the docking gap — stopping")
                 if time.monotonic() - t0 > limit:
-                    raise MoveError("เข้าจอดช้าผิดปกติ — ล้อหมุนไหม / Mega อยู่โหมด ROS ไหม")
+                    raise MoveError("docking unusually slow — are the wheels turning? / is Mega in ROS mode?")
                 self.send(self.cfg["linear_speed"], 0.0, 0.0)
         except MoveError as exc:
             err = exc
@@ -398,12 +398,12 @@ class BaseMotion:
         k = res["kind"]
         if k == "dock":
             got = "?" if res["done"] is None else f"{res['done']:.3f} m"
-            return f"จอดห่าง {got} (ตั้งไว้ {res['target']:.3f} m) · เดินหน้า {res['travel']:.2f} m"
+            return f"docked at {got} (target {res['target']:.3f} m) · drove forward {res['travel']:.2f} m"
         if not res["target"]:
-            return "ไม่ต้องขยับ"
+            return "no move needed"
         err = res["done"] - res["target"]
         if k == "turn":
-            return (f"{TH[k]} {math.degrees(res['done']):.1f}° จาก {math.degrees(res['target']):.1f}° "
-                    f"({'เลย' if err > 0 else 'ขาด'} {abs(math.degrees(err)):.1f}°) · ตัวเลื่อน {100 * res['side']:.1f} cm")
-        return (f"{TH[k]} {res['done']:.3f} m จาก {res['target']:.3f} m ({'เลย' if err > 0 else 'ขาด'} "
-                f"{100 * abs(err):.1f} cm) · เบี้ยวข้าง {100 * res['side']:+.1f} cm · หัวหมุน {math.degrees(res['turned']):+.1f}°")
+            return (f"{TH[k]} {math.degrees(res['done']):.1f}° of {math.degrees(res['target']):.1f}° "
+                    f"({'over' if err > 0 else 'short'} {abs(math.degrees(err)):.1f}°) · body shift {100 * res['side']:.1f} cm")
+        return (f"{TH[k]} {res['done']:.3f} m of {res['target']:.3f} m ({'over' if err > 0 else 'short'} "
+                f"{100 * abs(err):.1f} cm) · sideways drift {100 * res['side']:+.1f} cm · heading turned {math.degrees(res['turned']):+.1f}°")

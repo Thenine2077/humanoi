@@ -1,93 +1,93 @@
-# การต่อวงจร — ทดสอบ M3 (Arduino MEGA + relay ×2 + PWM governor + DC motor 1 ตัว)
+# Wiring — M3 test (Arduino MEGA + relay ×2 + PWM governor + 1 DC motor)
 
-## บล็อกไดอะแกรม
+## Block diagram
 
 ```
                  USB
   ROS 2 PC  <========>  Arduino MEGA 2560
-  (relay_bridge)         │ pin 2 ──► IN1  โมดูล relay ช่อง FWD
-                         │ pin 3 ──► IN2  โมดูล relay ช่อง REV
-                         │ 5V,GND ─► VCC,GND โมดูล relay
-                         └ pin 13 = LED บนบอร์ด (สถานะ)
+  (relay_bridge)         │ pin 2 ──► IN1  relay module FWD channel
+                         │ pin 3 ──► IN2  relay module REV channel
+                         │ 5V,GND ─► VCC,GND relay module
+                         └ pin 13 = onboard LED (status)
 
-  แหล่งจ่ายมอเตอร์ (5–35 V)  ──►  โมดูล PWM governor  ──►  [OUT+ , OUT−]
-                                   (ลูกบิด = ตั้งความเร็ว)         │
-                                                                  ▼
+  motor supply (5–35 V)  ──►  PWM governor module  ──►  [OUT+ , OUT−]
+                              (knob = speed setting)         │
+                                                             ▼
                         ┌─────────── relay FWD (SPDT) ───────────┐
               OUT+ ──────┤ NO                                     │
-              OUT− ──────┤ NC          COM ──► ขั้วมอเตอร์ A       │
+              OUT− ──────┤ NC          COM ──► motor terminal A   │
                         └────────────────────────────────────────┘
                         ┌─────────── relay REV (SPDT) ───────────┐
               OUT+ ──────┤ NO                                     │
-              OUT− ──────┤ NC          COM ──► ขั้วมอเตอร์ B       │
+              OUT− ──────┤ NC          COM ──► motor terminal B   │
                         └────────────────────────────────────────┘
 ```
 
-> ⚠️ กราวด์: ต่อ GND ของแหล่งจ่ายมอเตอร์กับ GND ของ Arduino เข้าด้วยกัน (common ground)
-> แต่ **อย่า** เอา 5V มอเตอร์ป้อนเข้า Arduino — Arduino จ่ายไฟผ่าน USB จาก PC
+> ⚠️ Ground: connect the motor supply GND to the Arduino GND (common ground)
+> but **don't** feed the motor 5V into the Arduino — the Arduino is powered over USB from the PC
 
-## ตารางความจริงของ relay
+## Relay truth table
 
-| relay FWD | relay REV | มอเตอร์ A | มอเตอร์ B | ผล |
+| Relay FWD | Relay REV | Motor A | Motor B | Result |
 |:---:|:---:|:---:|:---:|---|
-| OFF | OFF | OUT− | OUT− | **หยุด** (สองขั้วเท่ากัน ไม่มีกระแส) |
-| ON  | OFF | OUT+ | OUT− | **เดินหน้า** |
-| OFF | ON  | OUT− | OUT+ | **ถอยหลัง** |
-| ON  | ON  | OUT+ | OUT+ | หยุด (สองขั้วเท่ากัน) — สถานะนี้ไม่ถูกสั่งโดยเฟิร์มแวร์ |
+| OFF | OFF | OUT− | OUT− | **Stop** (both terminals equal, no current) |
+| ON  | OFF | OUT+ | OUT− | **Forward** |
+| OFF | ON  | OUT− | OUT+ | **Reverse** |
+| ON  | ON  | OUT+ | OUT+ | Stop (both terminals equal) — the firmware never commands this state |
 
-เฟิร์มแวร์เปิด relay ทีละตัวเท่านั้น และผ่าน STOP ก่อนเสมอเมื่อกลับทาง
+The firmware only switches on one relay at a time, and always goes through STOP when reversing
 
-## ค่าคงที่ในเฟิร์มแวร์ (`relay_motor_mega.ino`)
+## Firmware constants (`relay_motor_mega.ino`)
 
-| ค่า | ดีฟอลต์ | หมายเหตุ |
+| Constant | Default | Notes |
 |---|---|---|
-| `RELAY_FWD` / `RELAY_REV` | 2 / 3 | ขา Arduino ที่ต่อ IN1 / IN2 |
-| `RELAY_ACTIVE_LOW` | `true` | โมดูล relay ส่วนใหญ่ LOW = ทำงาน · ทดสอบด้วย LED เปล่าให้ตั้ง `false` |
-| `CMD_TIMEOUT` | 500 ms | ไม่มีคำสั่งเกินนี้ → หยุดเอง |
-| `REVERSE_DELAY` | 500 ms | หยุดค้างก่อนกลับทาง |
+| `RELAY_FWD` / `RELAY_REV` | 2 / 3 | Arduino pins wired to IN1 / IN2 |
+| `RELAY_ACTIVE_LOW` | `true` | Most relay modules are active LOW · set `false` when testing with bare LEDs |
+| `CMD_TIMEOUT` | 500 ms | No command for longer than this → stops by itself |
+| `REVERSE_DELAY` | 500 ms | Pause before reversing |
 
-## ทดสอบเป็นขั้น
+## Step-by-step testing
 
-1. **ยังไม่ต่อ relay** — อัปโหลด sketch (ตั้ง `RELAY_ACTIVE_LOW=false` ชั่วคราว)
-   เปิด Serial Monitor 115200 ต้องเห็น `READY relay_motor_mega`
-   พิมพ์ `F` / `B` / `S` ดู `STATE:*` ตอบกลับ และ LED pin 13 (กะพริบ=STOP, ติด=หมุน)
-2. **ต่อ relay แต่ยังไม่ต่อมอเตอร์** — ฟังเสียง relay คลิกตามคำสั่ง
-   ตั้ง `RELAY_ACTIVE_LOW` กลับเป็นค่าที่ตรงกับโมดูล
-3. **ต่อ PWM governor + มอเตอร์** — หมุนลูกบิด PWM ไว้ต่ำสุดก่อน
-   สั่ง `F` ค่อยๆ เพิ่มลูกบิด · ทดสอบ `B` · ทดสอบถอดสาย USB ระหว่างหมุน (ต้องหยุดใน 0.5 วิ)
-4. **ผ่าน ROS** — ดูหัวข้อ "รันทดสอบ" ด้านล่าง
+1. **Relays not connected yet** — upload the sketch (set `RELAY_ACTIVE_LOW=false` temporarily)
+   Open the Serial Monitor at 115200; you must see `READY relay_motor_mega`
+   Type `F` / `B` / `S`, check the `STATE:*` replies and the pin 13 LED (blinking=STOP, solid=running)
+2. **Relays connected, motor not connected yet** — listen for the relays clicking on each command
+   Set `RELAY_ACTIVE_LOW` back to the value that matches the module
+3. **PWM governor + motor connected** — turn the PWM knob to minimum first
+   Send `F` and slowly turn up the knob · test `B` · test unplugging the USB cable while running (must stop within 0.5 s)
+4. **Through ROS** — see "Test run" below
 
-## รันทดสอบผ่าน ROS 2 (ใน WSL Ubuntu-24.04)
+## Test run through ROS 2 (in WSL Ubuntu-24.04)
 
-MEGA เสียบที่ Windows จะเป็น COMx — ต้อง forward เข้า WSL ก่อน (PowerShell แบบ admin):
+A MEGA plugged into Windows shows up as COMx — forward it into WSL first (PowerShell as admin):
 
 ```powershell
-winget install usbipd            # ครั้งเดียว
-usbipd list                      # หาบัส MEGA (Arduino Mega 2560)
+winget install usbipd            # once
+usbipd list                      # find the MEGA's bus (Arduino Mega 2560)
 usbipd bind    --busid <BUSID>
 usbipd attach  --wsl --busid <BUSID>
 ```
 
-ใน WSL จะเห็น `/dev/ttyACM0` (เช็ค `ls /dev/ttyACM*` และ `sudo usermod -aG dialout $USER` ครั้งแรกแล้ว re-login)
+WSL will see `/dev/ttyACM0` (check with `ls /dev/ttyACM*`, and the first time run `sudo usermod -aG dialout $USER`, then log in again)
 
 ```bash
 cd /mnt/c/Users/User/Desktop/Humanoi/ros2_ws && source install/setup.bash
 
-# หน้าต่าง 1
+# window 1
 ros2 run humanoi_base relay_bridge --ros-args -p port:=/dev/ttyACM0
 
-# หน้าต่าง 2
+# window 2
 ros2 run humanoi_teleop keyboard_teleop
 ```
 
-ปุ่ม `w` = เดินหน้า, `s` = ถอย, `space` = หยุด (relay_bridge สนใจแค่ `linear.x`)
+Key `w` = forward, `s` = reverse, `space` = stop (relay_bridge only uses `linear.x`)
 
-ดู debug: `ros2 topic echo /motor_command` (F/B/S ที่ส่ง) · `ros2 topic echo /motor_state` (บรรทัดจาก MEGA)
+Debug: `ros2 topic echo /motor_command` (F/B/S sent) · `ros2 topic echo /motor_state` (lines from the MEGA)
 
-## ข้อควรระวังเฉพาะโมดูล PWM governor ตัวนี้
+## Cautions specific to this PWM governor module
 
-- ลูกบิดคุมความเร็วเป็น **อนาล็อก** Arduino ไม่ได้คุม — ตั้งด้วยมือ
-- มีคาปาซิเตอร์ก้อนใหญ่ที่อินพุต: ตอน relay สลับ อาจมีไฟกระชากเข้ามอเตอร์ → เริ่มที่ความเร็วต่ำ
-- โมดูลชนิดนี้ PWM ที่ขา **ลบ** (low-side) การเอา relay ไปสลับขั้วเอาต์พุตทำได้
-  แต่ dead-time 500 ms สำคัญมาก อย่าลดค่านี้
-- ถ้ามอเตอร์ไม่หมุนแต่ relay คลิก: เช็คว่าลูกบิด PWM ไม่ได้อยู่ที่ศูนย์ และขั้ว OUT+/OUT− ไม่สลับกับ IN
+- The speed knob is **analog** and not controlled by the Arduino — set it by hand
+- There's a large capacitor at the input: when a relay switches, a surge may reach the motor → start at low speed
+- This type of module does PWM on the **negative** side (low-side); switching the output polarity with relays works,
+  but the 500 ms dead-time is critical — don't reduce it
+- If the motor doesn't turn but the relays click: check that the PWM knob isn't at zero and that OUT+/OUT− aren't swapped with IN

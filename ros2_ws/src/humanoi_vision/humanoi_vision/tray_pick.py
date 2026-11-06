@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""tray_pick — หยิบกล่องตามที่กล้องเห็น ด้วยท่าจับที่สอนไว้ (tray_teach แบบทางลัด -> config/tray_grasp_<arm>.yaml)
+"""tray_pick — picks up the tray where the camera sees it, using the taught grasp poses (tray_teach shortcut -> config/tray_grasp_<arm>.yaml)
 
-  arm start left · arm player (คุมมือ) · arm tray (กล้อง + หากล่อง) · arm tray-pick
+  arm start left · arm player (hand control) · arm tray (camera + tray detection) · arm tray-pick
 
-หยิบ: นิ้ว tray_grip0 -> ข้อมือไปรอเหนือที่จับ approach (ข้อต่อวิ่งจากท่าปัจจุบัน — แขนต้องอยู่สูงกว่ากล่อง)
-      -> ลงเป็นเส้นตรงตั้งฉากพื้นกล่อง -> นิ้ว tray_grip -> ยกขึ้นเส้นตรง lift แล้วค้างไว้
-วางคืน (r): ลงเส้นตรงที่เดิม -> นิ้ว tray_grip0 -> ขึ้นไปจุดรอ
-ที่จับ = ท่าจับที่สอน (ตัวที่กล่องวางใกล้สุด) เลื่อนตามกล่อง (tray.delta_grasp) · IK จากโมเดลแขนเอง (ไม่ต้องเปิด MoveIt)
-กล่องห่างท่าที่สอนเกิน max_shift_m หรือหมุนเกิน max_turn_deg (ในไฟล์ท่าจับ) = ไม่หยิบ
+Pick: fingers tray_grip0 -> wrist waits `approach` above the grasp point (joint move from the current pose — the arm must be
+      higher than the tray) -> straight line down, normal to the tray floor -> fingers tray_grip -> straight line up `lift`, then hold
+Place back (r): straight line down to the same spot -> fingers tray_grip0 -> up to the wait point
+Grasp point = taught grasp pose (the one whose tray was placed nearest) shifted with the tray (tray.delta_grasp) · IK from our own
+arm model (no MoveIt needed)
+Tray further than max_shift_m from the taught pose or rotated more than max_turn_deg (in the grasp file) = no pick
 
-คำสั่ง: Enter = ดูแผน (ยังไม่ขยับ) แล้วถามยืนยัน · r = วางคืน · h <cm> = ยกที่จับขึ้น/ลง (เก็บในไฟล์) · q = ออก
-       ระหว่างแขนขยับ Ctrl+C = หยุดทันที (ยกเลิกคำสั่งที่ตัวคุมแขน)
+Commands: Enter = show the plan (no motion yet), then ask to confirm · r = place back · h <cm> = raise/lower the grasp point
+          (saved to file) · q = quit · while the arm moves, Ctrl+C = stop at once (cancels the command at the arm controller)
 """
 import math
 import os
@@ -39,10 +40,10 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from humanoi_vision import arm_chain, hand_eye, tray
 
 CONFIG = "/humanoi_ws/src/humanoi_description/config"
-BOX_WINDOW = 1.0   # s — เก็บตำแหน่งป้ายช่วงนี้ ต้องนิ่ง (แกว่งไม่เกิน BOX_STILL_MM)
+BOX_WINDOW = 1.0   # s — marker positions over this window must be steady (spread within BOX_STILL_MM)
 BOX_STILL_MM = 3.0
-LINE_STEP = 0.005   # m ระยะระหว่างจุด IK บนเส้นตรง
-MIN_CLEAR = 0.04    # m จุดรอ/ยก ต้องสูงจากที่จับอย่างน้อยเท่านี้
+LINE_STEP = 0.005   # m between IK points along a straight line
+MIN_CLEAR = 0.04    # m the wait/lift point must be at least this high above the grasp point
 
 
 class PickError(Exception):
@@ -64,18 +65,18 @@ def _duration(secs):
 
 class TrayPick(Node):
     def __init__(self, name="tray_pick", **kwargs):
-        """kwargs ส่งต่อให้ Node (เช่น parameter_overrides) — humanoi_mission สร้างตัวนี้ในโปรเซสเดียวกัน"""
+        """kwargs are passed on to Node (e.g. parameter_overrides) — humanoi_mission creates this inside its own process"""
         super().__init__(name, **kwargs)
         self.declare_parameter("arm", "left")
         self.declare_parameter("grasp_file", "")
-        self.declare_parameter("approach", 0.08)      # m เหนือที่จับ (ตั้งฉากพื้นกล่อง) ก่อนลง
-        self.declare_parameter("lift", 0.10)          # m ยกขึ้นหลังจับ
-        self.declare_parameter("speed", 0.15)         # rad/s ข้อต่อวิ่งไปจุดรอ
-        self.declare_parameter("line_speed", 0.06)    # rad/s ช่วงลง/ยกเส้นตรง (ช้า)
-        self.declare_parameter("accel", 0.08)         # rad/s^2 (สายพาน J1 เคยรูดตอนเร่งแรงขณะแขนยื่นไกล)
+        self.declare_parameter("approach", 0.08)      # m above the grasp point (normal to the tray floor) before going down
+        self.declare_parameter("lift", 0.10)          # m lift after grasping
+        self.declare_parameter("speed", 0.15)         # rad/s joint move to the wait point
+        self.declare_parameter("line_speed", 0.06)    # rad/s straight-line down/up (slow)
+        self.declare_parameter("accel", 0.08)         # rad/s^2 (the J1 belt once slipped under hard acceleration with the arm stretched out)
         self.declare_parameter("hand_open", "tray_grip0")
         self.declare_parameter("hand_close", "tray_grip")
-        self.declare_parameter("hand_wait", 1.5)      # s รอนิ้วถึงท่าหลังมือรับคำสั่ง
+        self.declare_parameter("hand_wait", 1.5)      # s wait for the fingers to reach the pose after the hand accepts the command
         self.declare_parameter("hand_topic", "/hand/gesture")
         self.p = {n: self.get_parameter(n).value for n in
                   ("arm", "grasp_file", "approach", "lift", "speed", "line_speed", "accel", "hand_open", "hand_close",
@@ -87,7 +88,7 @@ class TrayPick(Node):
         self.box, self.status, self.joints, self.urdf = [], "-", None, None
         self.hand_status, self.arm_state = [], "idle"
         self.chain, self.holding = None, None
-        self.stop_event = threading.Event()  # set = ยกเลิกการขยับที่ค้างอยู่ (humanoi_mission: รีโมท SWD)
+        self.stop_event = threading.Event()  # set = cancel the move in progress (humanoi_mission: RC remote SWD)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_subscription(PoseStamped, "/tray/pose", self._on_box, 10)
@@ -95,7 +96,7 @@ class TrayPick(Node):
         self.create_subscription(JointState, "/joint_states", self._on_js, 50)
         self.create_subscription(String, "/robot_description", lambda m: setattr(self, "urdf", m.data),
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        # สถานะของตัวคุมมือข้างเดียวกับหัวข้อสั่ง: /hand/gesture -> /hand/status, /right_hand/gesture -> /right_hand/status
+        # status of the hand controller on the same side as the command topic: /hand/gesture -> /hand/status, /right_hand/gesture -> /right_hand/status
         self.create_subscription(String, self.p["hand_topic"].rsplit("/", 1)[0] + "/status", self._on_hand, 10)
         self.create_subscription(String, "/arm/state", lambda m: setattr(self, "arm_state", m.data), 10)
         self.hand_pub = self.create_publisher(String, self.p["hand_topic"], 10)
@@ -115,42 +116,42 @@ class TrayPick(Node):
         with self.lock:
             self.hand_status.append((time.monotonic(), msg.data))
 
-    # ---------- ข้อมูล ----------
+    # ---------- data ----------
     def load_grasps(self):
         if not os.path.exists(self.grasp_file):
-            raise PickError(f"ไม่มี {self.grasp_file} — สอนท่าจับก่อน: arm tray-teach (g แล้ว w)")
+            raise PickError(f"No {self.grasp_file} — teach a grasp pose first: arm tray-teach (g, then w)")
         with open(self.grasp_file, encoding="utf-8") as f:
             g = yaml.safe_load(f)
         if g.get("method") != "delta" or not g.get("grasps"):
-            raise PickError(f"{self.grasp_file} ไม่ใช่ไฟล์ท่าจับแบบทางลัด (method: delta) — สอนใหม่ด้วย arm tray-teach")
+            raise PickError(f"{self.grasp_file} is not a shortcut grasp file (method: delta) — teach again with arm tray-teach")
         return g
 
     def current_q(self):
         with self.lock:
             js = dict(self.joints or {})
         if not self.chain or any(j not in js for j in self.chain.joints):
-            raise PickError("ไม่มี /joint_states ของแขนนี้ — เปิด arm start ก่อน")
+            raise PickError("No /joint_states for this arm — run arm start first")
         return np.array([js[j] for j in self.chain.joints])
 
     def ensure_chain(self, wait=5.0):
-        """โมเดลแขนจาก /robot_description + เช็กว่า FK ตรงกับ TF ที่ระบบแขนส่งอยู่"""
+        """Arm model from /robot_description + check that FK matches the TF the arm system publishes"""
         if self.chain is None:
             t_end = time.monotonic() + wait
             while self.urdf is None and time.monotonic() < t_end:
                 time.sleep(0.1)
             if self.urdf is None:
-                raise PickError("ไม่ได้ /robot_description — เปิด arm start ก่อน")
+                raise PickError("No /robot_description received — run arm start first")
             self.chain = arm_chain.Chain(self.urdf, self.base, self.tool)
         q = self.current_q()
         try:
             tf = self.tf_buffer.lookup_transform(self.base, self.tool, Time())
         except TransformException as exc:
-            raise PickError(f"ไม่มี TF {self.base} -> {self.tool} ({exc})")
+            raise PickError(f"No TF {self.base} -> {self.tool} ({exc})")
         r, t = tf.transform.rotation, tf.transform.translation
         T = tray.mat(hand_eye.quat_to_mat(r.x, r.y, r.z, r.w), [t.x, t.y, t.z])
         pos, rot = self.chain.pose_error(self.chain.fk(q), T)
         if pos > 0.003 or rot > math.radians(1):
-            raise PickError(f"โมเดลแขนไม่ตรงกับ TF ({1000 * pos:.1f} mm) — แขนกำลังขยับ หรือเปิด arm start ใหม่แล้ว")
+            raise PickError(f"Arm model doesn't match TF ({1000 * pos:.1f} mm) — the arm is moving, or arm start was restarted")
 
     def box_pose(self, frame):
         t_end = time.monotonic() + BOX_WINDOW + 0.5
@@ -160,17 +161,17 @@ class TrayPick(Node):
             if self.status == "ok" and len(msgs) >= 3:
                 break
             if time.monotonic() > t_end:
-                raise PickError(f"ไม่เห็นกล่องนิ่ง (สถานะ {self.status}) — arm tray เปิดอยู่ไหม กล้องเห็นป้ายทั้งแผ่นไหม")
+                raise PickError(f"No steady tray seen (status {self.status}) — is arm tray running? Can the camera see the whole marker?")
             time.sleep(0.1)
         if msgs[-1].header.frame_id != frame:
-            raise PickError(f"ป้ายมาในเฟรม {msgs[-1].header.frame_id} แต่ท่าจับสอนในเฟรม {frame}")
+            raise PickError(f"Marker comes in frame {msgs[-1].header.frame_id} but the grasp poses were taught in frame {frame}")
         Cs = [msg_mat(m) for m in msgs]
         spread = 1000 * max(np.linalg.norm(C[:3, 3] - Cs[-1][:3, 3]) for C in Cs)
         if spread > BOX_STILL_MM:
-            raise PickError(f"กล่องยังไม่นิ่ง (ป้ายแกว่ง {spread:.1f} mm) — รอให้นิ่งแล้วกดใหม่")
+            raise PickError(f"Tray not steady yet (marker spread {spread:.1f} mm) — wait until it settles, then try again")
         return Cs[-1]
 
-    # ---------- วางแผน ----------
+    # ---------- planning ----------
     def plan(self):
         g = self.load_grasps()
         self.ensure_chain()
@@ -182,23 +183,24 @@ class TrayPick(Node):
         seeds = [np.array([x["joints"][names.index(j)] for j in self.chain.joints]) for x in g["grasps"]]
         A, k = tray.nearest_grasp(Cg, Ag, C)
         T, shift, turn = tray.delta_grasp(R, A, Cg[k], C)
-        info = f"กล่องห่างท่าจับที่ {k + 1} ที่สอน {1000 * shift:.0f} mm หมุน {turn:+.1f}°"
+        info = f"Tray is {1000 * shift:.0f} mm from taught grasp {k + 1}, rotated {turn:+.1f}°"
         if shift > float(g["max_shift_m"]):
-            raise PickError(f"{info} — เกิน {1000 * float(g['max_shift_m']):.0f} mm วางกล่องใกล้จุดที่สอน "
-                            "หรือสอนท่าจับเพิ่มที่ตำแหน่งนี้ (arm tray-teach g)")
+            raise PickError(f"{info} — over {1000 * float(g['max_shift_m']):.0f} mm. Place the tray nearer the taught spot "
+                            "or teach another grasp pose at this position (arm tray-teach g)")
         if abs(turn) > float(g["max_turn_deg"]):
-            raise PickError(f"{info} — หมุนเกิน {float(g['max_turn_deg']):.0f}° (วิธีนี้ชดเชยการหมุนไม่ได้) วางกล่องให้ตรง")
+            raise PickError(f"{info} — rotated more than {float(g['max_turn_deg']):.0f}° (this method can't compensate rotation). Place the tray straight")
         up = R @ C[:3, 2]
         up /= np.linalg.norm(up)
-        off = float(g.get("grasp_offset_up", 0.0))  # ปรับความสูงที่จับจากท่าที่สอน (h <cm>)
+        off = float(g.get("grasp_offset_up", 0.0))  # grasp height adjustment from the taught pose (h <cm>)
         if off:
             T[:3, 3] += off * up
-            info += f" · ยกที่จับ {100 * off:+.1f} cm"
+            info += f" · grasp point raised {100 * off:+.1f} cm"
         q_T, pos, rot = self.chain.ik(T, seeds[k])
         if pos > 1e-3 or rot > math.radians(0.5):
-            raise PickError(f"{info} — แขนไปที่จับไม่ถึง (คลาด {1000 * pos:.0f} mm)")
-        # เส้นตรงจากที่จับขึ้นไป — ใช้ทั้งเป็นทางลง (กลับด้าน) และทางยก · ข้อมือคงมุมเดิมยิ่งสูงข้อ 5 ยิ่งพับ
-        # จนชนลิมิต (สวิตช์) -> ยก/รอได้เท่าที่เส้นตรงไปถึง ไม่ต่ำกว่า MIN_CLEAR
+            raise PickError(f"{info} — the arm can't reach the grasp point (off by {1000 * pos:.0f} mm)")
+        # straight line up from the grasp point — used as the way down (reversed) and as the lift · with the wrist
+        # orientation kept, the higher it goes the more joint 5 folds, up to its limit (switch) -> lift/wait only as far
+        # as the line reaches, not less than MIN_CLEAR
         H = max(float(self.p["approach"]), float(self.p["lift"]))
         n = max(1, int(round(H / LINE_STEP)))
         top = T.copy()
@@ -206,8 +208,8 @@ class TrayPick(Node):
         path = self.chain.line(q_T, T, top, step_m=H / n, partial=True)
         reach = H * len(path) / n
         if reach < MIN_CLEAR:
-            raise PickError(f"{info} — จากที่จับยกตรงขึ้นได้แค่ {100 * reach:.0f} cm ({self.chain.line_stop}) "
-                            "· ท่าจับที่สอนพับข้อมือเกือบสุดแล้ว — วางกล่องใกล้จุดที่สอน หรือสอนท่าจับใหม่")
+            raise PickError(f"{info} — can lift straight up from the grasp point only {100 * reach:.0f} cm ({self.chain.line_stop}) "
+                            "· the taught grasp pose has the wrist almost fully folded — place the tray nearer the taught spot or teach a new grasp pose")
         i_h = max(1, int(round(min(float(self.p["approach"]), reach) / H * n)))
         i_l = max(1, int(round(min(float(self.p["lift"]), reach) / H * n)))
         q_hover = path[i_h - 1]
@@ -217,25 +219,25 @@ class TrayPick(Node):
         down = path[:i_h - 1][::-1] + [q_T]
         up_path = path[:i_l]
         short = ("" if H * i_l / n >= float(self.p["lift"]) - 1e-6
-                 else f" (ตั้งไว้ {100 * float(self.p['lift']):.0f} cm แต่สูงกว่านี้ไม่ได้: {self.chain.line_stop})")
+                 else f" (set to {100 * float(self.p['lift']):.0f} cm but can't go higher: {self.chain.line_stop})")
         q_now = self.current_q()
         T_now = self.chain.fk(q_now)
         height = float((T_now[:3, 3] - T[:3, 3]) @ up)
         if height < 0.5 * H * i_h / n:
-            raise PickError(f"ข้อมือตอนนี้สูงกว่าที่จับแค่ {100 * height:.0f} cm — ยกแขนให้สูงกว่ากล่องก่อน "
-                            "(ช่วงไปจุดรอข้อต่อวิ่งตรงจากท่าปัจจุบัน อาจกวาดโดนกล่อง)")
+            raise PickError(f"The wrist is only {100 * height:.0f} cm above the grasp point — raise the arm above the tray first "
+                            "(the move to the wait point is a joint move from the current pose and could sweep into the tray)")
         return {"info": info, "T": T, "hover": hover, "lift": lift, "q_now": q_now, "q_hover": q_hover,
                 "down": down, "up": up_path, "height": height, "h_hover": H * i_h / n, "h_lift": H * i_l / n,
                 "short": short}
 
     def set_offset(self, cm):
-        """ยกที่จับขึ้น cm (ลบ = ลง) ตั้งฉากพื้นกล่อง จากท่าที่สอน — เก็บในไฟล์ท่าจับ (grasp_offset_up)"""
+        """Raise the grasp point by cm (negative = lower), normal to the tray floor, from the taught pose — saved in the grasp file (grasp_offset_up)"""
         if abs(cm) > 3.0:
-            raise PickError("ปรับได้ไม่เกิน ±3 cm — ต่างมากกว่านี้ให้สอนท่าจับใหม่ (arm tray-teach)")
+            raise PickError("Adjustable by ±3 cm at most — for more, teach a new grasp pose (arm tray-teach)")
         self.load_grasps()
         with open(self.grasp_file, encoding="utf-8") as f:
             text = f.read()
-        line = f"grasp_offset_up: {cm / 100:.4f}   # m ยกที่จับขึ้นจากท่าที่สอน ตั้งฉากพื้นกล่อง (arm tray-pick: h <cm>)"
+        line = f"grasp_offset_up: {cm / 100:.4f}   # m grasp point raised from the taught pose, normal to the tray floor (arm tray-pick: h <cm>)"
         if re.search(r"^grasp_offset_up:.*$", text, flags=re.M):
             text = re.sub(r"^grasp_offset_up:.*$", lambda _: line, text, flags=re.M)
         else:
@@ -251,21 +253,21 @@ class TrayPick(Node):
         lf = arm_chain.timed_path([pl["down"][-1]] + pl["up"], float(self.p["line_speed"]), float(self.p["accel"]))
         move = np.degrees(np.abs(pl["q_hover"] - pl["q_now"]))
         return (f"  {pl['info']}\n"
-                f"  1. นิ้ว {self.p['hand_open']}\n"
-                f"  2. ไปรอเหนือที่จับ {100 * pl['h_hover']:.1f} cm: ข้อต่อขยับมากสุด {move.max():.0f}° "
-                f"(ข้อ {int(np.argmax(move)) + 1}) {go[-1][0]:.1f} s — ตอนนี้ข้อมือสูงกว่าที่จับ {100 * pl['height']:.0f} cm\n"
-                f"  3. ลงเส้นตรง {dn[-1][0]:.1f} s\n"
-                f"  4. นิ้ว {self.p['hand_close']}\n"
-                f"  5. ยกขึ้นเส้นตรง {100 * pl['h_lift']:.1f} cm {lf[-1][0]:.1f} s แล้วค้างไว้{pl['short']}")
+                f"  1. Fingers {self.p['hand_open']}\n"
+                f"  2. Wait {100 * pl['h_hover']:.1f} cm above the grasp point: largest joint move {move.max():.0f}° "
+                f"(joint {int(np.argmax(move)) + 1}) {go[-1][0]:.1f} s — wrist is now {100 * pl['height']:.0f} cm above the grasp point\n"
+                f"  3. Straight line down {dn[-1][0]:.1f} s\n"
+                f"  4. Fingers {self.p['hand_close']}\n"
+                f"  5. Straight line up {100 * pl['h_lift']:.1f} cm {lf[-1][0]:.1f} s, then hold{pl['short']}")
 
-    # ---------- ขยับ ----------
+    # ---------- motion ----------
     def check_ready(self):
         if self.arm_state.startswith("running"):
-            raise PickError(f"ตัวเล่นโปรแกรมกำลังเล่นอยู่ ({self.arm_state}) — รอจบหรือ arm stop")
+            raise PickError(f"The program player is running ({self.arm_state}) — wait for it to finish, or arm stop")
         if self.count_subscribers(self.p["hand_topic"]) == 0:
-            raise PickError(f"ไม่มีตัวคุมมือฟัง {self.p['hand_topic']} — เปิด arm player ก่อน")
+            raise PickError(f"No hand controller listening on {self.p['hand_topic']} — run arm player first")
         if not self.action.wait_for_server(timeout_sec=2.0):
-            raise PickError(f"ไม่พบตัวคุมแขน /{self.p['arm']}_arm_controller — เปิด arm start ก่อน")
+            raise PickError(f"Arm controller /{self.p['arm']}_arm_controller not found — run arm start first")
 
     def hand(self, name):
         with self.lock:
@@ -276,19 +278,19 @@ class TrayPick(Node):
             with self.lock:
                 got = [s for _, s in self.hand_status]
             if any(s.startswith("error") for s in got):
-                raise PickError(f"มือ: {[s for s in got if s.startswith('error')][-1]}")
+                raise PickError(f"Hand: {[s for s in got if s.startswith('error')][-1]}")
             if f"gesture:{name}" in got:
                 time.sleep(float(self.p["hand_wait"]))
                 return
             time.sleep(0.05)
-        raise PickError(f"มือไม่ตอบรับท่า {name} ใน 3 วินาที — ตัวคุมมือ (arm player) ยังทำงานอยู่ไหม")
+        raise PickError(f"Hand didn't acknowledge pose {name} within 3 s — is the hand controller (arm player) still running?")
 
     def move(self, waypoints, speed, label):
-        """waypoints[0] = ท่าปัจจุบัน — ส่งแผนเวลาให้ตัวคุมแขน แล้วรอจนถึง (Ctrl+C = ยกเลิก)"""
+        """waypoints[0] = current pose — send the timed trajectory to the arm controller, then wait until it arrives (Ctrl+C = cancel)"""
         q_now = self.current_q()
         if np.max(np.abs(q_now - waypoints[0])) > math.radians(1.0):
-            raise PickError(f"{label}: แขนไม่ได้อยู่ที่จุดเริ่มของแผน (ห่าง "
-                            f"{math.degrees(np.max(np.abs(q_now - waypoints[0]))):.1f}°) — มีอะไรสั่งแขนแทรก?")
+            raise PickError(f"{label}: the arm isn't at the plan's start point (off by "
+                            f"{math.degrees(np.max(np.abs(q_now - waypoints[0]))):.1f}°) — did something else command the arm?")
         pts = arm_chain.timed_path([q_now] + list(waypoints[1:]), speed, float(self.p["accel"]))
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = list(self.chain.joints)
@@ -298,33 +300,33 @@ class TrayPick(Node):
         print(f"  → {label} ({pts[-1][0]:.1f} s)", flush=True)
         fut = self.action.send_goal_async(goal)
         if not _wait(fut, 5.0) or not fut.result().accepted:
-            raise PickError(f"{label}: ตัวคุมแขนไม่รับคำสั่ง")
+            raise PickError(f"{label}: the arm controller rejected the command")
         self.goal = fut.result()
         try:
             res = self.goal.get_result_async()
             if not _wait(res, pts[-1][0] + 15.0, self.stop_event):
                 self.goal.cancel_goal_async()
                 if self.stop_event.is_set():
-                    raise PickError(f"{label}: หยุดแล้ว (สั่งหยุด) — แขนค้างอยู่ตรงนั้น")
-                raise PickError(f"{label}: แขนไม่ถึงในเวลา — ยกเลิกแล้ว")
+                    raise PickError(f"{label}: stopped (stop command) — the arm holds where it is")
+                raise PickError(f"{label}: the arm didn't arrive in time — cancelled")
             code = res.result().result.error_code
             if code != FollowJointTrajectory.Result.SUCCESSFUL:
-                raise PickError(f"{label}: ตัวคุมแขนรายงาน error {code} {res.result().result.error_string}")
+                raise PickError(f"{label}: the arm controller reported error {code} {res.result().result.error_string}")
         except KeyboardInterrupt:
             stopped = _wait(self.goal.cancel_goal_async(), 2.0)
-            raise PickError(f"{label}: หยุดแล้ว (Ctrl+C) — แขนค้างอยู่ตรงนั้น" if stopped else
-                            f"{label}: ส่งคำสั่งหยุดไม่ทัน — ปิดไฟแขน/arm off ถ้าแขนยังวิ่งอยู่")
+            raise PickError(f"{label}: stopped (Ctrl+C) — the arm holds where it is" if stopped else
+                            f"{label}: the stop command didn't get through in time — cut arm power / arm off if the arm is still moving")
         finally:
             self.goal = None
 
     def pick(self, pl):
         self.check_ready()
         self.hand(self.p["hand_open"])
-        self.move([pl["q_now"], pl["q_hover"]], float(self.p["speed"]), "ไปรอเหนือที่จับ")
-        self.move([pl["q_hover"]] + pl["down"], float(self.p["line_speed"]), "ลงไปที่จับ")
+        self.move([pl["q_now"], pl["q_hover"]], float(self.p["speed"]), "Go above the grasp point")
+        self.move([pl["q_hover"]] + pl["down"], float(self.p["line_speed"]), "Down to the grasp point")
         self.hand(self.p["hand_close"])
         self.holding = pl
-        self.move([pl["down"][-1]] + pl["up"], float(self.p["line_speed"]), "ยกขึ้น")
+        self.move([pl["down"][-1]] + pl["up"], float(self.p["line_speed"]), "Lift")
 
     def place_back(self):
         pl = self.holding
@@ -335,11 +337,11 @@ class TrayPick(Node):
             down = self.chain.line(q, self.chain.fk(q), pl["T"])
             up = self.chain.line(down[-1], pl["T"], pl["hover"])
         except ValueError as exc:
-            raise PickError(f"วางคืนไม่ได้ — {exc}")
-        self.move([q] + down, float(self.p["line_speed"]), "ลงวางที่เดิม")
+            raise PickError(f"Can't place back — {exc}")
+        self.move([q] + down, float(self.p["line_speed"]), "Down to the original spot")
         self.hand(self.p["hand_open"])
         self.holding = None
-        self.move([down[-1]] + up, float(self.p["line_speed"]), "ขึ้นไปจุดรอ")
+        self.move([down[-1]] + up, float(self.p["line_speed"]), "Up to the wait point")
 
 
 def _wait(fut, timeout, stop=None):
@@ -352,52 +354,52 @@ def _wait(fut, timeout, stop=None):
 
 
 def main():
-    # Ctrl+C ต้องเป็น KeyboardInterrupt ธรรมดา — ตัวจัดการของ rclpy ปิด ROS ทันที คำสั่งหยุดแขนจะส่งไม่ออก
+    # Ctrl+C must be a plain KeyboardInterrupt — rclpy's handler shuts ROS down at once and the arm stop command can't be sent
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = TrayPick()
     ex = MultiThreadedExecutor()
     ex.add_node(node)
     spin = threading.Thread(target=ex.spin, daemon=True)
     spin.start()
-    print(f"หยิบกล่องตามกล้อง แขน{node.p['arm']} — ท่าจับจาก {node.grasp_file}\n"
-          "Enter = ดูแผน (ยังไม่ขยับ) แล้วยืนยัน · r = วางคืนที่เดิม · h <cm> = ยกที่จับ · q = ออก · "
-          "Ctrl+C ระหว่างขยับ = หยุด")
+    print(f"Camera-guided tray pick, {node.p['arm']} arm — grasp poses from {node.grasp_file}\n"
+          "Enter = show the plan (no motion yet), then confirm · r = place back · h <cm> = raise grasp point · q = quit · "
+          "Ctrl+C while moving = stop")
     try:
         while True:
-            cmd = input("[ถือกล่องอยู่] > " if node.holding else "> ").strip().lower()
+            cmd = input("[holding tray] > " if node.holding else "> ").strip().lower()
             if cmd == "q":
                 break
             try:
                 if cmd == "":
                     if node.holding:
-                        print("  ถือกล่องอยู่ — วางคืนก่อน (r)")
+                        print("  Holding the tray — place it back first (r)")
                         continue
                     pl = node.plan()
                     print(node.describe(pl))
-                    if input("  หยิบเลย? พิมพ์ y แล้ว Enter (อย่างอื่น = ยกเลิก) ").strip().lower() == "y":
+                    if input("  Pick now? Type y and press Enter (anything else = cancel) ").strip().lower() == "y":
                         node.pick(pl)
-                        print("✓ หยิบแล้ว — ค้างไว้ · r = วางคืน")
+                        print("✓ Picked — holding · r = place back")
                 elif cmd == "h" or cmd.startswith("h "):
                     if cmd == "h":
                         off = float(node.load_grasps().get("grasp_offset_up", 0.0))
-                        print(f"  ยกที่จับจากท่าที่สอน {100 * off:+.1f} cm · ตั้งใหม่: h <cm> เช่น h 0.5 (ลบ = ลง)")
+                        print(f"  Grasp point raised {100 * off:+.1f} cm from the taught pose · to change: h <cm>, e.g. h 0.5 (negative = lower)")
                         continue
                     try:
                         cm = float(cmd[2:])
                     except ValueError:
-                        print("  h ตามด้วยตัวเลข cm เช่น h 0.5")
+                        print("  h followed by a number in cm, e.g. h 0.5")
                         continue
                     node.set_offset(cm)
-                    print(f"✓ ยกที่จับ {cm:+.1f} cm จากท่าที่สอน (บันทึกในไฟล์ท่าจับแล้ว — มีผลตั้งแต่ครั้งหยิบถัดไป)")
+                    print(f"✓ Grasp point raised {cm:+.1f} cm from the taught pose (saved to the grasp file — applies from the next pick)")
                 elif cmd == "r":
                     if not node.holding:
-                        print("  ยังไม่ได้ถือกล่อง")
+                        print("  Not holding the tray")
                         continue
-                    if input("  วางคืนที่เดิม? y + Enter ").strip().lower() == "y":
+                    if input("  Place back at the same spot? y + Enter ").strip().lower() == "y":
                         node.place_back()
-                        print("✓ วางคืนแล้ว")
+                        print("✓ Placed back")
                 else:
-                    print("  Enter = ดูแผนแล้วหยิบ · r = วางคืน · h <cm> = ยกที่จับ (h = ดูค่า) · q = ออก")
+                    print("  Enter = show the plan, then pick · r = place back · h <cm> = raise grasp point (h = show value) · q = quit")
             except PickError as exc:
                 print(f"✗ {exc}")
     except (KeyboardInterrupt, EOFError):

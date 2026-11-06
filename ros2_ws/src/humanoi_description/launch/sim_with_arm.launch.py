@@ -1,22 +1,22 @@
-"""เปิด Gazebo + วางหุ่น Humanoi เต็มตัว (ฐาน mecanum + เสา หัว กล้อง + แขน AR4 สองข้าง + มือ)
-+ สะพาน ros_gz + robot_state_publisher + ตัวคุมแขนสองข้าง
+"""Start Gazebo + spawn the full Humanoi robot (mecanum base + mast, head, camera + two AR4 arms + hands)
++ ros_gz bridge + robot_state_publisher + controllers for both arms
 
   ros2 launch humanoi_description sim_with_arm.launch.py
   ros2 launch humanoi_description sim_with_arm.launch.py world:=room
-  ros2 launch humanoi_description sim_with_arm.launch.py gui:=false     # ประหยัด CPU
+  ros2 launch humanoi_description sim_with_arm.launch.py gui:=false     # save CPU
 
-สั่งฐานด้วย keyboard_teleop / Nav2 เหมือนเดิม (/cmd_vel) สั่งแขนด้วย MoveIt อีกหน้าต่าง:
+Drive the base with keyboard_teleop / Nav2 as before (/cmd_vel); drive the arms with MoveIt in another window:
 
   ros2 launch humanoi_description moveit_full.launch.py
 
-หรือตัวเล่นโปรแกรม (ตัวคุมชื่อ left_arm_controller / right_arm_controller เหมือนแขนจริง):
+or the program player (controllers are named left_arm_controller / right_arm_controller, same as the real arms):
 
   ros2 launch ar_program arm_program.launch.py
 
-กล้องจำลองออกหัวข้อชื่อเดียวกับไดรเวอร์จริง: /camera/color/image_raw, /camera/color/camera_info,
-/camera/depth/image_raw (32FC1 หน่วยเมตร — ตัวจริงเป็น 16UC1 หน่วยมม.), /camera/depth/points
+The simulated camera publishes the same topic names as the real driver: /camera/color/image_raw, /camera/color/camera_info,
+/camera/depth/image_raw (32FC1 in meters — the real one is 16UC1 in mm), /camera/depth/points
 
-ต้อง source ทั้งสอง workspace ก่อน (ar4_ws ก่อน แล้วค่อย ros2_ws) เพราะไฟล์นี้อ้าง ar_dual ของฝั่ง AR4:
+Source both workspaces first (ar4_ws first, then ros2_ws), because this file references ar_dual from the AR4 side:
   source /mnt/c/Users/User/Desktop/ar4/ar4_ws/install/setup.bash
   source /mnt/c/Users/User/Desktop/Humanoi/ros2_ws/install/setup.bash
 """
@@ -39,12 +39,12 @@ from launch_ros.actions import Node
 
 
 def controllers_file() -> str:
-    """ตัวคุมสองแขน — ไฟล์เดียวกับระบบแขนจริง (ar_dual)"""
+    """Controllers for both arms — the same file as the real-arm setup (ar_dual)"""
     return os.path.join(get_package_share_directory("ar_dual"), "config", "controllers.yaml")
 
 
 def full_robot_description(controllers_path: str = "") -> str:
-    """URDF หุ่นเต็มตัว (moveit_full.launch.py เรียกใช้ด้วย ให้ MoveIt กับ Gazebo เห็นหุ่นตัวเดียวกัน)"""
+    """Full-robot URDF (also used by moveit_full.launch.py, so MoveIt and Gazebo see the same robot)"""
     return xacro.process_file(
         os.path.join(
             get_package_share_directory("humanoi_description"),
@@ -109,8 +109,8 @@ def launch_setup(context, *args, **kwargs):
         condition=IfCondition(LaunchConfiguration("rviz")),
     )
 
-    # ตัวคุมแขนต้องรอให้โมเดลถูก spawn เข้า gz ก่อน (controller_manager เกิดจากปลั๊กอิน
-    # gz_ros2_control ที่อยู่ในตัวโมเดล ไม่ใช่โหนดที่รันแยก)
+    # the arm controllers must wait until the model is spawned in gz (controller_manager comes from the
+    # gz_ros2_control plugin inside the model, not from a separately run node)
     controllers = Node(
         package="controller_manager",
         executable="spawner",
@@ -131,10 +131,10 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("rviz", default_value="false",
-                              description="เปิด RViz ของฝั่งฐาน/Nav2 ด้วยหรือไม่"),
+                              description="also start the base/Nav2 RViz"),
         DeclareLaunchArgument("world", default_value="empty",
-                              description="ชื่อไฟล์โลกใน worlds/ (empty | room | room_obstacle | room_walker)"),
+                              description="world file name in worlds/ (empty | room | room_obstacle | room_walker)"),
         DeclareLaunchArgument("gui", default_value="true", choices=["true", "false"],
-                              description="เปิดหน้าต่าง 3D ของ Gazebo หรือไม่"),
+                              description="open the Gazebo 3D window"),
         OpaqueFunction(function=launch_setup),
     ])

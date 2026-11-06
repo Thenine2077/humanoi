@@ -1,14 +1,14 @@
-"""Nav2 (แบบเรียบ) — map_server + AMCL + planner + controller + behaviors + BT
+"""Nav2 (minimal) — map_server + AMCL + planner + controller + behaviors + BT
 
-รันเฉพาะโหนดหลัก ไม่เอา route_server / collision_monitor / docking_server / velocity_smoother
-เพื่อลดจุดที่ต้องตั้ง param และ debug
+Runs only the core nodes, without route_server / collision_monitor / docking_server / velocity_smoother
+to cut down on params to set and things to debug
 
-  # หน้าต่าง 1
+  # window 1
   ros2 launch humanoi_description sim.launch.py world:=room rviz:=true
-  # หน้าต่าง 2
+  # window 2
   ros2 launch humanoi_nav nav2.launch.py
 
-RViz : เปลี่ยน Fixed Frame เป็น map → (ถ้าตำแหน่งเพี้ยน) 2D Pose Estimate → 2D Goal Pose
+RViz : set Fixed Frame to map → (if the pose is off) 2D Pose Estimate → 2D Goal Pose
 """
 import os
 
@@ -47,7 +47,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("map", default_value=default_map,
-                              description="ไฟล์แผนที่ .yaml"),
+                              description="map .yaml file"),
 
         Node(
             package="nav2_map_server",

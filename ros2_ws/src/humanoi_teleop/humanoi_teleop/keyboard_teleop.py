@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""คีย์บอร์ด teleop สำหรับฐาน mecanum -> publish geometry_msgs/Twist ที่ /cmd_vel
+"""Keyboard teleop for the mecanum base -> publishes geometry_msgs/Twist on /cmd_vel
 
-ปุ่ม
-  w / s   เดินหน้า / ถอยหลัง        (linear.x)
-  a / d   สไลด์ซ้าย / สไลด์ขวา       (linear.y)
-  q / e   หมุนซ้าย / หมุนขวา         (angular.z)
-  space   หยุดทันที
-  z / c   ลด / เพิ่ม สเกลความเร็ว (10%)
-  Ctrl-C  ออก
+Keys
+  w / s   forward / backward          (linear.x)
+  a / d   strafe left / strafe right  (linear.y)
+  q / e   turn left / turn right      (angular.z)
+  space   stop now
+  z / c   lower / raise speed scale (10%)
+  Ctrl-C  quit
 
-พฤติกรรม
-  - กดค้าง = เคลื่อนต่อเนื่อง (อาศัย key auto-repeat ของ terminal)
-  - ปล่อยปุ่มเกิน key_hold_timeout วินาที = สั่งหยุดเอง (จำลอง failsafe ของรีโมท)
-  - ส่งซ้ำที่ publish_rate Hz เป็น heartbeat เผื่อฝั่งล่างมี watchdog
+Behaviour
+  - hold a key = keep moving (relies on the terminal's key auto-repeat)
+  - key released for more than key_hold_timeout seconds = stops by itself (mimics the RC remote failsafe)
+  - re-sends at publish_rate Hz as a heartbeat in case the lower side has a watchdog
 
-พารามิเตอร์ ROS
-  linear_speed      (m/s)   ความเร็วเชิงเส้นที่สเกลเต็ม   ดีฟอลต์ 0.5
-  angular_speed     (rad/s) ความเร็วหมุนที่สเกลเต็ม        ดีฟอลต์ 1.2
-  publish_rate      (Hz)    อัตราส่งซ้ำ                    ดีฟอลต์ 20.0
-  key_hold_timeout  (s)     ปล่อยปุ่มนานเกินนี้ = หยุด     ดีฟอลต์ 0.5
-  stamped           (bool)  ส่ง TwistStamped แทน Twist     ดีฟอลต์ false
+ROS parameters
+  linear_speed      (m/s)   linear speed at full scale        default 0.5
+  angular_speed     (rad/s) turn speed at full scale          default 1.2
+  publish_rate      (Hz)    re-send rate                      default 20.0
+  key_hold_timeout  (s)     key released longer = stop        default 0.5
+  stamped           (bool)  send TwistStamped instead of Twist  default false
 """
 import select
 import sys
@@ -31,7 +31,7 @@ import rclpy
 from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.node import Node
 
-# ปุ่ม -> ทิศ (fx = หน้า+, fy = ซ้าย+, fz = ทวนเข็ม+)
+# key -> direction (fx = forward+, fy = left+, fz = counter-clockwise+)
 KEY_DIR = {
     "w": (1.0, 0.0, 0.0),
     "s": (-1.0, 0.0, 0.0),
@@ -64,16 +64,16 @@ class KeyboardTeleop(Node):
         self.dir = (0.0, 0.0, 0.0)
         self.last_key_time = 0.0
 
-        # อ่านคีย์แบบ non-blocking
+        # read keys non-blocking
         self._fd = sys.stdin.fileno()
         self._old_term = termios.tcgetattr(self._fd)
         tty.setcbreak(self._fd)
 
         self.timer = self.create_timer(1.0 / rate, self.tick)
-        self.get_logger().info("keyboard_teleop พร้อม — โฟกัสหน้าต่างนี้แล้วกดปุ่ม (ดูปุ่มใน --help)")
+        self.get_logger().info("keyboard_teleop ready — focus this terminal window and press keys (keys listed in --help)")
         print(__doc__)
 
-    # -- อ่านทุกไบต์ที่ค้างใน buffer, คืนตัวอักษรตัวสุดท้าย --
+    # -- read every byte waiting in the buffer, return the last character --
     def _drain_stdin(self):
         last = None
         while True:
@@ -105,7 +105,7 @@ class KeyboardTeleop(Node):
                 self.scale = min(1.0, round(self.scale + 0.1, 2))
                 self.get_logger().info(f"scale = {self.scale:.1f}")
 
-        # ปล่อยปุ่มนานเกินไป -> หยุด
+        # key released for too long -> stop
         if now - self.last_key_time > self.timeout:
             self.dir = (0.0, 0.0, 0.0)
 
@@ -118,9 +118,9 @@ class KeyboardTeleop(Node):
         if self.stamped:
             out = TwistStamped()
             out.header.stamp = self.get_clock().now().to_msg()
-            # ฐานเปลี่ยนชื่อลิงก์จาก base_link -> chassis_link แล้ว (กันชนกับลิงก์รากของแขน AR4
-            # ที่ผู้ขายฮาร์ดโค้ดชื่อ base_link ไว้) ใช้ base_footprint ซึ่งเป็นเฟรมตัวถังที่ฉาย
-            # ลงพื้น — ตรงกับที่ Nav2/SLAM ใช้เป็น robot_base_frame อยู่แล้ว
+            # the base link was renamed from base_link -> chassis_link (to avoid clashing with the AR4 arm's
+            # root link, which the vendor hard-coded as base_link); use base_footprint, the body frame projected
+            # onto the floor — the same one Nav2/SLAM already use as robot_base_frame
             out.header.frame_id = "base_footprint"
             out.twist = tw
             self.pub.publish(out)
@@ -148,7 +148,7 @@ def main():
         pass
     finally:
         node.restore_terminal()
-        for _ in range(5):  # ย้ำ stop หลายครั้งกันหลุด
+        for _ in range(5):  # repeat stop several times in case one is lost
             node.send_stop()
             time.sleep(0.02)
         node.destroy_node()

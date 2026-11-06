@@ -20,7 +20,7 @@ setup(
     zip_safe=True,
     maintainer="User",
     maintainer_email="nayzalovehrk@gmail.com",
-    description="เกมสนุกๆ ของหุ่น Humanoi — เป่ายิ้งฉุบด้วยแขน AR4 + มือ AmazingHand + กล้อง",
+    description="Fun games for the Humanoi robot — rock-paper-scissors with AR4 arms + AmazingHand hands + camera",
     license="MIT",
     tests_require=["pytest"],
     entry_points={

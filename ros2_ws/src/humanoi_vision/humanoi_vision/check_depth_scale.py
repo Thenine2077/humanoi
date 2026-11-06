@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""ตรวจระยะด้วยตลับเมตร — depth กับค่าเลนส์กล้องสี ใครคลาด
+"""Check distance with a tape measure — which one is off, depth or the color camera lens values
 
-  bash ~/Humanoi/scripts/check_depth_scale.sh      # บน Pi นอก container (มีหน้าต่างภาพ + เปิดกล้องให้เองถ้ายังไม่เปิด)
+  bash ~/Humanoi/scripts/check_depth_scale.sh      # on the Pi outside the container (image window + starts the camera itself if not running)
 
-ใช้เมื่อ calibrate_color ได้ค่าเลนส์ที่ระยะค้านกับ depth: สองอย่างนี้ตรวจกันเองไม่ได้ว่าใครผิด ต้องมีของจริงมาตัดสิน
-ตั้งตารางหมากรุก (แปะแผ่นแข็ง ตั้งตรง หันหน้าหากล้อง) 2 ระยะ วัดจากหน้ากล้องถึงกระดาษด้วยตลับเมตรแล้วพิมพ์ใส่
-แล้วเทียบ "ระยะที่เลื่อนไป" จาก 3 แหล่ง (ใช้ผลต่าง จึงไม่ต้องรู้ว่าจุดศูนย์ของกล้องอยู่ลึกจากหน้ากล้องเท่าไร):
-  ตลับเมตร = ความจริง · depth -> สเกล depth ถูกไหม · PnP ภาพสี (ขึ้นกับ fx x ขนาดช่อง) -> fx ที่ถูกควรเป็นเท่าไร
-วัดเป็นระยะตั้งฉากจากกล้องถึงระนาบกระดาษ จึงไม่ขึ้นกับมุมก้มเงยของกล้อง ขอแค่เลื่อนกระดาษถอยตรงๆ ไม่หมุน
+Use when calibrate_color gives lens values whose distance disagrees with depth: the two can't tell which is wrong, a real reference must decide
+Stand the checkerboard (on a rigid sheet, upright, facing the camera) at 2 distances, measure camera front to board with a tape measure and type it in
+then compare "how far it moved" from 3 sources (uses the difference, so the depth of the camera zero point behind its front doesn't matter):
+  tape measure = truth · depth -> is the depth scale right · color image PnP (depends on fx x square size) -> what the correct fx should be
+Measures the perpendicular distance from the camera to the board plane, so camera pitch doesn't matter, as long as the board slides straight back without rotating
 """
 import os
 import re
@@ -29,10 +29,10 @@ from humanoi_vision.calibrate_color import DEFAULT_FX, depth_at_corners
 
 CONFIG = "/humanoi_ws/src/humanoi_description/config"
 K_DEFAULT = np.array([[DEFAULT_FX, 0, 319.5], [0, DEFAULT_FX, 239.5], [0, 0, 1]])
-FRAMES = 30                                  # ภาพต่อ 1 ระยะ (กระดาษวางนิ่ง ใช้ค่ากลาง)
-SCALES = np.arange(0.80, 1.2001, 0.0025)     # ลองคูณ fx fy ช่วงนี้ หาค่าที่ระยะเลื่อนตรงกับตลับเมตร
-POSITIONS = (("ใกล้ ~60 cm", "NEAR ~60cm"),
-             ("ไกล ~100 cm — เลื่อนกระดาษถอยตรงๆ ไม่หมุน", "FAR ~100cm"))
+FRAMES = 30                                  # images per distance (board held still, uses the median)
+SCALES = np.arange(0.80, 1.2001, 0.0025)     # try scaling fx fy over this range, find the value whose moved distance matches the tape
+POSITIONS = (("near, ~60 cm", "NEAR ~60cm"),
+             ("far, ~100 cm (slide it straight back, don't rotate it)", "FAR ~100cm"))
 
 
 def to_bgr(msg):
@@ -56,14 +56,14 @@ def scaled(K, k):
 
 
 def plane_distance(objp, corners, K, D):
-    """ระยะตั้งฉากจากกล้องถึงระนาบกระดาษ (m) จาก PnP + แกนตั้งฉากกระดาษ (ในเฟรมกล้อง)"""
+    """Perpendicular distance from the camera to the board plane (m) from PnP + the board normal (camera frame)"""
     _, rvec, tvec = cv2.solvePnP(objp, corners, K, D)
     n = cv2.Rodrigues(rvec)[0][:, 2]
     return abs(float(n @ tvec.ravel())), n
 
 
 def depth_plane_distance(corners, zs, n, K, D):
-    """ระยะตั้งฉากถึงระนาบกระดาษ (m) จาก depth ที่มุมตาราง (กระดาษอยู่กลางภาพ -> แทบไม่ขึ้นกับ fx)"""
+    """Perpendicular distance to the board plane (m) from depth at the board corners (board in mid-image -> barely depends on fx)"""
     xy = cv2.undistortPoints(corners, K, D).reshape(-1, 2)
     pts = np.column_stack([xy * zs[:, None], zs])
     return float(np.nanmedian(np.abs(pts @ n)))
@@ -74,18 +74,18 @@ def ask_cm(prompt):
         m = re.search(r"\d+(?:\.\d+)?", input(prompt))
         if m and 20 <= float(m.group()) <= 400:
             return float(m.group()) / 100.0
-        print("  พิมพ์เป็นเซนติเมตร เช่น 60.5")
+        print("  Type it in centimeters, e.g. 60.5")
 
 
 class DepthScaleCheck(Node):
     def __init__(self):
         super().__init__("check_depth_scale")
         self.declare_parameter("image_topic", "/camera/color/image_raw")
-        self.declare_parameter("depth_topic", "/camera/depth/image_raw")   # ต้อง depth_registration (ค่าเริ่ม)
-        self.declare_parameter("cols", 8)          # มุมด้านใน
+        self.declare_parameter("depth_topic", "/camera/depth/image_raw")   # needs depth_registration (the default)
+        self.declare_parameter("cols", 8)          # inner corners
         self.declare_parameter("rows", 5)
-        self.declare_parameter("square", 0.0282)   # เมตร — ขนาดที่วัดจริงบนกระดาษ
-        self.declare_parameter("calib", "")        # ไฟล์ค่าเลนส์ที่จะตรวจ ("" = astra_color.yaml หรือ .rejected)
+        self.declare_parameter("square", 0.0282)   # meters — size measured on the paper
+        self.declare_parameter("calib", "")        # lens file to check ("" = astra_color.yaml or .rejected)
         self.declare_parameter("show", False)
         p = lambda name: self.get_parameter(name).value  # noqa: E731
         self.image_topic = str(p("image_topic"))
@@ -95,7 +95,7 @@ class DepthScaleCheck(Node):
         calib = str(p("calib")) or next((f for f in (f"{CONFIG}/astra_color.yaml", f"{CONFIG}/astra_color.yaml.rejected")
                                          if os.path.exists(f)), "")
         if not calib:
-            raise SystemExit(f"ไม่มีไฟล์ค่าเลนส์ใน {CONFIG} — ระบุเอง: -p calib:=<ไฟล์>")
+            raise SystemExit(f"No lens file in {CONFIG} — give one: -p calib:=<file>")
         self.calib = calib
         self.K, self.D = load_calib(calib)
 
@@ -128,7 +128,7 @@ class DepthScaleCheck(Node):
                                 (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01))
 
     def grab(self, n, timeout):
-        """เก็บ n ภาพที่เจอตาราง + มี depth ที่มุม -> [(corners, z ที่แต่ละมุม)]"""
+        """Collect n images with the board found + depth at the corners -> [(corners, z at each corner)]"""
         out, last = [], None
         t_end = time.monotonic() + timeout
         while len(out) < n and time.monotonic() < t_end:
@@ -148,14 +148,14 @@ class DepthScaleCheck(Node):
                 or ("camera", "/camera") in self.get_node_names_and_namespaces())
 
     def ensure_camera(self):
-        """ไม่มีใครเปิดกล้องอยู่ -> เปิดเอง (คืน process ไว้ปิดตอนจบ)
-        เปิดซ้อนตัวที่มีอยู่ไม่ได้ (แย่งอุปกรณ์กัน) จึงรอ discovery ให้นานพอก่อนตัดสินว่าไม่มี"""
+        """Nobody has the camera running -> start it (returns the process to stop at the end)
+        Can't start a second one over a running one (they fight for the device), so wait long enough for discovery before deciding there is none"""
         t_end = time.monotonic() + 6
         while time.monotonic() < t_end:
             if self.camera_running():
                 return None
             time.sleep(0.2)
-        print("ยังไม่มีกล้อง — เปิดกล้องให้ (log: /tmp/check_depth_camera.log) ...")
+        print("No camera yet — starting it (log: /tmp/check_depth_camera.log) ...")
         cam = subprocess.Popen(
             ["ros2", "launch", "humanoi_description", "camera.launch.py",
              "foxglove:=false", "enable_ir:=false", "enable_point_cloud:=false"],
@@ -165,11 +165,11 @@ class DepthScaleCheck(Node):
             time.sleep(0.2)
         if None in self.latest():
             stop_camera(cam)
-            raise SystemExit("เปิดกล้องไม่ขึ้น — ดู /tmp/check_depth_camera.log")
+            raise SystemExit("Camera failed to start — see /tmp/check_depth_camera.log")
         return cam
 
     def display_loop(self, running):
-        """หน้าต่างภาพสด: เห็นตาราง + ระยะจาก depth คร่าวๆ (คำสั่งหน้าต่างทุกตัวอยู่ thread นี้ — Qt)"""
+        """Live image window: shows the board + rough depth distance (all window calls stay on this thread — Qt)"""
         last = None
         while running.is_set():
             color, depth = self.latest()
@@ -193,7 +193,7 @@ class DepthScaleCheck(Node):
         cv2.destroyAllWindows()
 
     def measure(self, samples, K, D):
-        """(ระยะจาก PnP, ระยะจาก depth) ค่ากลางของทุกภาพ"""
+        """(PnP distance, depth distance) median over all images"""
         d_pnp, d_depth = [], []
         for corners, zs in samples:
             d, n = plane_distance(self.objp, corners, K, D)
@@ -204,7 +204,7 @@ class DepthScaleCheck(Node):
     def report(self, tapes, grabs):
         (t1, t2), (s1, s2) = tapes, grabs
         dt = t2 - t1
-        # fx ที่ทำให้ระยะเลื่อนจากภาพสีตรงกับตลับเมตร (ลองคูณ fx fy ทีละนิด) — ไม่ใช้ depth เลย
+        # fx that makes the color image moved distance match the tape (scale fx fy in small steps) — no depth used at all
         errs = [abs(np.median([plane_distance(self.objp, c, scaled(self.K, k), self.D)[0] for c, _ in s2])
                     - np.median([plane_distance(self.objp, c, scaled(self.K, k), self.D)[0] for c, _ in s1]) - dt)
                 for k in SCALES]
@@ -213,43 +213,43 @@ class DepthScaleCheck(Node):
         p2, _ = self.measure(s2, self.K, self.D)
         q1, _ = self.measure(s1, K_DEFAULT, np.zeros(5))
         q2, _ = self.measure(s2, K_DEFAULT, np.zeros(5))
-        # depth -> ระยะตั้งฉาก ต้องแปลงพิกเซลเป็นพิกัดด้านข้าง ใช้ fx ที่ถูก (จากตลับเมตร) จะได้ไม่พาความคลาดของ fx มาปน
+        # depth -> perpendicular distance needs pixels converted to sideways positions; use the correct fx (from the tape) so fx error doesn't mix in
         _, z1 = self.measure(s1, scaled(self.K, k), self.D)
         _, z2 = self.measure(s2, scaled(self.K, k), self.D)
         pct = lambda d: f"{100 * (d / dt - 1):+.1f}%"  # noqa: E731
         fx = self.K[0, 0]
 
-        print("\n================ ผล ================")
-        print(f"ไฟล์ค่าเลนส์: {self.calib} (fx {fx:.1f})")
-        print("ระยะตั้งฉากถึงกระดาษ (cm)   ตลับเมตร   depth   ภาพสี(ไฟล์)   ภาพสี(ค่ากลาง 570)")
+        print("\n================ Result ================")
+        print(f"Lens file: {self.calib} (fx {fx:.1f})")
+        print("Perp. distance to board (cm)           tape        depth  color(file)   color(570)")
         for i, (t, z, p, q) in enumerate(((t1, z1, p1, q1), (t2, z2, p2, q2)), 1):
-            print(f"  ระยะ {i}                     {100 * t:6.1f}  {100 * z:6.1f}     {100 * p:6.1f}       {100 * q:6.1f}")
-        print(f"  เลื่อนไป                    {100 * dt:6.1f}  {100 * (z2 - z1):6.1f}     {100 * (p2 - p1):6.1f}       "
+            print(f"  Distance {i}                         {100 * t:6.1f}       {100 * z:6.1f}       {100 * p:6.1f}       {100 * q:6.1f}")
+        print(f"  Moved                              {100 * dt:6.1f}       {100 * (z2 - z1):6.1f}       {100 * (p2 - p1):6.1f}       "
               f"{100 * (q2 - q1):6.1f}")
-        print(f"  คลาดจากตลับเมตร                    {pct(z2 - z1):>6}     {pct(p2 - p1):>6}       {pct(q2 - q1):>6}")
-        print(f"  (depth - ตลับเมตร = {100 * (z1 - t1):+.1f} / {100 * (z2 - t2):+.1f} cm — ถ้า depth แม่น สองค่านี้เท่ากัน "
-              "= ระยะจากหน้ากล้องถึงจุดศูนย์ของ depth)")
+        print(f"  Error vs tape                                   {pct(z2 - z1):>6}       {pct(p2 - p1):>6}       {pct(q2 - q1):>6}")
+        print(f"  (depth - tape = {100 * (z1 - t1):+.1f} / {100 * (z2 - t2):+.1f} cm — if depth is accurate these two are equal "
+              "= distance from the camera front to the depth zero point)")
 
         depth_err = (z2 - z1) / dt - 1
-        print("\nสรุป:")
-        # ไม่ใช้ตลับเมตรเลย: ภาพสีกับ depth เห็นกระดาษเลื่อนไปเท่ากันไหม (ตัดระยะเหลื่อมของจุดศูนย์ทิ้ง)
+        print("\nSummary:")
+        # no tape at all: do the color image and depth see the board move the same amount (zero point offset cancels out)
         _, zf1 = self.measure(s1, self.K, self.D)
         _, zf2 = self.measure(s2, self.K, self.D)
-        print(f"- ภาพสี (ไฟล์) เทียบ depth กันเอง ไม่ใช้ตลับเมตร: เลื่อนไป {100 * (p2 - p1):.1f} vs {100 * (zf2 - zf1):.1f} cm "
-              f"({100 * ((p2 - p1) / (zf2 - zf1) - 1):+.1f}%) · ระยะเหลื่อม ภาพสี-depth "
+        print(f"- color (file) vs depth, without the tape: moved {100 * (p2 - p1):.1f} vs {100 * (zf2 - zf1):.1f} cm "
+              f"({100 * ((p2 - p1) / (zf2 - zf1) - 1):+.1f}%) · color-depth offset "
               f"{100 * (p1 - zf1):+.1f} / {100 * (p2 - zf2):+.1f} cm")
         if abs(depth_err) <= 0.02:
-            print(f"- depth แม่น (คลาด {100 * depth_err:+.1f}%) -> ใช้ depth เป็นตัวตัดสินค่าเลนส์ได้")
+            print(f"- depth is accurate (error {100 * depth_err:+.1f}%) -> depth can be used to judge the lens values")
         else:
-            print(f"- depth วัดระยะ{'ยาว' if depth_err > 0 else 'สั้น'}กว่าจริง {100 * abs(depth_err):.1f}% "
-                  f"-> ต้องแก้สเกล depth (คูณ {1 / (1 + depth_err):.3f})")
+            print(f"- depth reads {'long' if depth_err > 0 else 'short'} by {100 * abs(depth_err):.1f}% "
+                  f"-> the depth scale needs fixing (multiply by {1 / (1 + depth_err):.3f})")
         if k in (SCALES[0], SCALES[-1]):
-            print("- หา fx ที่เข้ากับตลับเมตรไม่เจอในช่วง ±20% — ตรวจขนาดช่อง (square) กับตัวเลขที่พิมพ์")
+            print("- no fx within ±20% matches the tape — check the square size (square) and the numbers you typed")
         else:
-            print(f"- fx ที่ถูก ≈ {fx * k:.0f} (ไฟล์นี้ {fx:.0f} คลาด {100 * (1 / k - 1):+.1f}% · "
-                  f"ค่ากลาง 570 คลาด {100 * (DEFAULT_FX / (fx * k) - 1):+.1f}%)")
+            print(f"- correct fx ≈ {fx * k:.0f} (this file {fx:.0f}, off by {100 * (1 / k - 1):+.1f}% · "
+                  f"generic 570 off by {100 * (DEFAULT_FX / (fx * k) - 1):+.1f}%)")
         if dt < 0.3:
-            print("- (ระยะเลื่อนน้อยกว่า 30 cm ผลหยาบ — เลื่อนให้ห่างกันมากกว่านี้จะแม่นกว่า)")
+            print("- (moved less than 30 cm, so the result is rough — move the two distances farther apart for better accuracy)")
 
 
 def stop_camera(cam):
@@ -277,27 +277,27 @@ def main():
         if node.show:
             display = threading.Thread(target=node.display_loop, args=(running,), daemon=True)
             display.start()
-        print(f"ไฟล์ค่าเลนส์ที่ตรวจ: {node.calib}")
-        print("ตั้งกระดาษ (แปะแผ่นแข็ง) ให้ตั้งตรง หันหน้าหากล้อง อยู่กลางภาพ แล้ววัดด้วยตลับเมตร"
-              "จากหน้ากล้องถึงผิวกระดาษ ในแนวตั้งฉากกับกระดาษ")
+        print(f"Lens file being checked: {node.calib}")
+        print("Stand the board (on a rigid sheet) upright, facing the camera, in the middle of the image, then measure with a tape measure "
+              "from the camera front to the board surface, perpendicular to the board")
         tapes, grabs = [], []
         for i, (hint, label) in enumerate(POSITIONS, 1):
             while True:
                 node.status = f"{i}/2: {label} - type distance in terminal"
-                tape = ask_cm(f"\n[{i}/2] ตั้งกระดาษ{hint} พิมพ์ระยะที่วัดได้ (cm) แล้วกด Enter: ")
+                tape = ask_cm(f"\n[{i}/2] Put the board {hint}. Type the measured distance (cm) and press Enter: ")
                 node.status = f"{i}/2: measuring - don't move"
                 samples = node.grab(FRAMES, timeout=20)
                 if len(samples) < 5:
-                    print(f"  ได้แค่ {len(samples)} ภาพ — ไม่เจอตารางครบทุกมุม หรือ depth วัดไม่ได้ (ใกล้เกิน ~60 cm?) "
-                          "จัดใหม่แล้ววัดอีกที")
+                    print(f"  Only {len(samples)} images — board corners not all found, or depth can't measure (closer than ~60 cm?) "
+                          "reposition it and measure again")
                     continue
-                # กันพิมพ์ก่อนวางกระดาษเสร็จ / วัดผิดจุด: depth กับตลับเมตรต่างกันได้แค่ไม่กี่ cm (จุดศูนย์เหลื่อม)
+                # guard against typing before the board is placed / measuring the wrong spot: depth and tape can differ by only a few cm (zero point offset)
                 seen = node.measure(samples, node.K, node.D)[1]
                 if abs(seen - tape) <= 0.10 or input(
-                        f"  กล้องเห็นกระดาษห่าง ~{100 * seen:.0f} cm แต่พิมพ์ {100 * tape:.1f} cm — ต่างกันเกิน 10 cm "
-                        "(วางกระดาษก่อนกด Enter หรือยัง?) พิมพ์ y = ใช้ค่านี้, Enter = วัดใหม่: ").strip().lower() == "y":
+                        f"  Camera sees the board ~{100 * seen:.0f} cm away but you typed {100 * tape:.1f} cm — more than 10 cm apart "
+                        "(was the board in place before Enter?) Type y = use this value, Enter = measure again: ").strip().lower() == "y":
                     break
-            print(f"  เก็บ {len(samples)} ภาพแล้ว")
+            print(f"  Captured {len(samples)} images")
             tapes.append(tape)
             grabs.append(samples)
         node.status = "done - see terminal"
@@ -310,7 +310,7 @@ def main():
             display.join(timeout=2)
         stop_camera(cam)
         executor.shutdown()
-        spin.join(timeout=5)  # ต้องให้ thread ของ ROS จบก่อน shutdown ไม่งั้น C++ abort ตอนออก
+        spin.join(timeout=5)  # the ROS thread must finish before shutdown, or C++ aborts on exit
         node.destroy_node()
         rclpy.try_shutdown()
 

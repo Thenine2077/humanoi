@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- ห้องปิด ~10x8 m + กล่องกีดขวาง สำหรับทดสอบ SLAM (M6) และ Nav2 (M7-M8) -->
+<!-- Closed ~10x8 m room + obstacle boxes for testing SLAM (M6) and Nav2 (M7-M8) -->
 <sdf version="1.10">
   <world name="humanoi_room">
 
@@ -44,7 +44,7 @@
       </link>
     </model>
 
-    <!-- ผนัง 4 ด้าน : ห้อง 10 (x) x 8 (y) ผนังสูง 1 m หนา 0.15 m -->
+    <!-- 4 walls: room 10 (x) x 8 (y), walls 1 m high, 0.15 m thick -->
     <model name="walls">
       <static>true</static>
       <link name="link">

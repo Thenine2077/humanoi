@@ -1,14 +1,14 @@
-"""เปิด Gazebo + วางหุ่น mecanum + สะพาน ros_gz + robot_state_publisher
+"""Start Gazebo + spawn the mecanum robot + ros_gz bridge + robot_state_publisher
 
   ros2 launch humanoi_description sim.launch.py
   ros2 launch humanoi_description sim.launch.py rviz:=true
-  ros2 launch humanoi_description sim.launch.py world:=room       # ห้อง + สิ่งกีดขวาง
-  ros2 launch humanoi_description sim.launch.py scan_source:=real # ใช้ลิดาร์ฮาร์ดแวร์จริงแทน
+  ros2 launch humanoi_description sim.launch.py world:=room       # room + obstacles
+  ros2 launch humanoi_description sim.launch.py scan_source:=real # use the real hardware lidar instead
 
-scan_source:=real — ย้ายสแกนจากลิดาร์จำลองไปที่ /scan_sim แทน /scan เพื่อเปิดทางให้
-ลิดาร์จริง (ผ่าน humanoi_base scan_restamp) เป็นเจ้าของ /scan แต่ผู้เดียว ถ้าปล่อยสองแหล่ง
-ยิง /scan พร้อมกัน costmap จะรับสลับกัน แล้วสแกนของซิม (ซึ่งเห็นโลกว่าง) จะ raytrace
-ลบสิ่งกีดขวางที่ลิดาร์จริงเพิ่งเห็นทิ้งทุกรอบ ของจริงจะกระพริบติดๆดับๆ
+scan_source:=real — moves the simulated lidar scan to /scan_sim instead of /scan so that
+the real lidar (via humanoi_base scan_restamp) is the sole owner of /scan. If both sources
+publish /scan at once, the costmap takes them in turn and the sim scan (which sees an empty world) raytraces
+away the obstacles the real lidar just saw on every cycle, so real obstacles flicker on and off
 """
 import os
 import tempfile
@@ -33,11 +33,11 @@ def launch_setup(context, *args, **kwargs):
     bridge_cfg = os.path.join(pkg, "config", "gz_bridge.yaml")
     rviz_file = os.path.join(pkg, "rviz", "view.rviz")
 
-    # scan_source:=real -> สแกนจำลองไปอยู่ /scan_sim (ยังดูเทียบใน RViz ได้)
-    #                     และใช้ RViz config ที่ Fixed Frame = odom
-    # (view.rviz ตั้งไว้ที่ map ซึ่งมาจาก AMCL — โหมดลิดาร์จริงไม่รัน AMCL จึงไม่มีเฟรม map
-    #  RViz จะแปลงอะไรไม่ได้เลย แล้วทิ้งทุก message ด้วย "discarding message because the
-    #  queue is full" ทั้งสแกนทั้ง odom — หน้าจอดูเหมือนข้อมูลหายไปเฉยๆ ทั้งที่ยังไหลอยู่)
+    # scan_source:=real -> simulated scan goes to /scan_sim (still viewable in RViz for comparison)
+    #                     and use the RViz config with Fixed Frame = odom
+    # (view.rviz uses map, which comes from AMCL — real-lidar mode doesn't run AMCL, so there's no map frame;
+    #  RViz can't transform anything and drops every message with "discarding message because the
+    #  queue is full", both scan and odom — the screen looks as if the data just vanished while it's still flowing)
     if LaunchConfiguration("scan_source").perform(context) == "real":
         rviz_file = os.path.join(pkg, "rviz", "view_lidar_demo.rviz")
         with open(bridge_cfg, encoding="utf-8") as f:
@@ -64,9 +64,9 @@ def launch_setup(context, *args, **kwargs):
         PythonLaunchDescriptionSource(
             os.path.join(ros_gz_sim, "launch", "gz_sim.launch.py")
         ),
-        # gui:=false -> รันแค่ server (-s) ไม่เปิดหน้าต่าง 3D ประหยัด CPU ได้มาก
-        # วัดจริงตอนเปิดทั้ง Gazebo GUI + RViz + Nav2: GUI ของ gz กิน ~145% CPU และทำให้ซิม
-        # วิ่งได้แค่ 0.61 เท่าของเวลาจริง ดูหุ่น/สแกน/costmap ใน RViz แทนได้ครบ
+        # gui:=false -> run only the server (-s), no 3D window; saves a lot of CPU
+        # measured with Gazebo GUI + RViz + Nav2 all open: the gz GUI eats ~145% CPU and the sim
+        # runs at only 0.61x real time; RViz shows the robot/scan/costmap just as well
         launch_arguments={"gz_args": f"-r -v3 {world_file}" if gui
                           else f"-r -s -v3 {world_file}"}.items(),
     )
@@ -107,12 +107,12 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("rviz", default_value="false",
-                              description="เปิด RViz ด้วยหรือไม่"),
+                              description="also start RViz"),
         DeclareLaunchArgument("world", default_value="empty",
-                              description="ชื่อไฟล์โลกใน worlds/ (empty | room)"),
+                              description="world file name in worlds/ (empty | room)"),
         DeclareLaunchArgument("gui", default_value="true", choices=["true", "false"],
-                              description="เปิดหน้าต่าง 3D ของ Gazebo หรือไม่ (false = ประหยัด CPU)"),
+                              description="open the Gazebo 3D window (false = save CPU)"),
         DeclareLaunchArgument("scan_source", default_value="sim", choices=["sim", "real"],
-                              description="sim = ลิดาร์จำลองเป็น /scan, real = ใช้ลิดาร์ฮาร์ดแวร์จริง"),
+                              description="sim = simulated lidar on /scan, real = use the real hardware lidar"),
         OpaqueFunction(function=launch_setup),
     ])

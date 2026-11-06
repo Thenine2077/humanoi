@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- โลกเปล่า + พื้น + แสง สำหรับทดสอบการขับ mecanum -->
+<!-- Empty world + ground + light for testing mecanum driving -->
 <sdf version="1.10">
   <world name="humanoi_empty">
 

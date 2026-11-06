@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""calibrate ค่าเลนส์กล้องสีของ Astra Pro (fx fy cx cy + distortion) ด้วยตารางหมากรุก — เก็บภาพเองอัตโนมัติ
+"""Calibrate the Astra Pro color camera lens (fx fy cx cy + distortion) with a checkerboard — captures images automatically
 
-  ros2 launch humanoi_vision calibrate_color.launch.py     # กล้อง + ตัวนี้ + Foxglove (ใน container)
-  ดูใน Foxglove: Image panel ที่ /calibration/image/compressed (เห็นมุมที่จับได้ + แถบความครอบคลุม)
+  ros2 launch humanoi_vision calibrate_color.launch.py     # camera + this node + Foxglove (in the container)
+  View in Foxglove: Image panel on /calibration/image/compressed (shows detected corners + coverage bars)
 
-ทำไมต้องทำ: กล้องตัวนี้ไม่มีค่าเลนส์จากโรงงาน (/camera/get_camera_params ได้ NaN) ไดรเวอร์จึงใช้ค่ากลาง
-fx=fy=570.34 — พิกัด X/Y ของ yolo_node จะเพี้ยนตามสัดส่วนที่ fx ผิด
+Why: this camera has no factory lens values (/camera/get_camera_params gives NaN), so the driver uses a generic
+fx=fy=570.34 — yolo_node X/Y positions are off in proportion to the fx error
 
-กระดาษ: docs/calibration/checkerboard_9x6_25mm.pdf (มุมด้านใน 9x6 ช่องละ 25 mm) ติดบนแผ่นแข็งที่เรียบ
-วิธีถือ: ห่างกล้อง ~0.4-1.2 m ค่อยๆ ขยับให้ทั่วภาพ (ซ้าย/ขวา/บน/ล่าง/มุม) ทั้งใกล้และไกล และเอียงกระดาษ
-หลายทิศ (ก้ม/เงย/หมุนซ้ายขวา ~30°) หยุดนิ่งครู่หนึ่งทุกท่า — เก็บภาพเองเมื่อ: เห็นครบทุกมุม + นิ่ง + ท่าต่างจากเดิมพอ
+Board: docs/calibration/checkerboard_9x6_25mm.pdf (9x6 inner corners, 25 mm squares) stuck on a flat rigid sheet
+How to hold it: ~0.4-1.2 m from the camera, slowly move it over the whole image (left/right/top/bottom/corners), near and far, and tilt the board
+in several directions (down/up/turn left-right ~30°), holding still a moment in each pose — captures when: all corners visible + still + pose different enough
 
-ครบ (30-40 ภาพ) แล้วคำนวณ จากนั้นตรวจกับของจริง: ระยะตารางที่คิดจากค่าเลนส์ใหม่ต้องตรงกับระยะที่ depth วัดได้
-(ต่างเกิน 4% = ไม่ใช้ผล เขียนเป็น .rejected แทน) ผ่านแล้วเขียนไฟล์แบบ camera_info_manager ที่ out
-(ค่าเริ่ม = humanoi_description/config/astra_color.yaml)
-camera.launch.py โหลดไฟล์นี้ให้ไดรเวอร์เอง (หลัง colcon build humanoi_description หนึ่งครั้งตามที่ log บอก)
-ขนาดช่องไม่กระทบค่าเลนส์ (fx fy cx cy ไม่ขึ้นกับขนาดตาราง) แต่การตรวจกับ depth ขึ้นกับมันตรงๆ — square ต้องเป็น
-ขนาดที่วัดจริงบนกระดาษ (เครื่องพิมพ์มักย่อ: ตาราง 30 mm ออกมา 28.2 mm) และกระดาษต้องเรียบ
-ผลยังค้านกับ depth อยู่ -> ตรวจด้วยตลับเมตรว่าใครคลาด: ros2 run humanoi_vision check_depth_scale
+Solves once it has enough (30-40 images), then checks against reality: the board distance from the new lens values must match the depth reading
+(more than 4% off = result not used, written as .rejected instead). If it passes, writes a camera_info_manager file to out
+(default = humanoi_description/config/astra_color.yaml)
+camera.launch.py loads this file into the driver itself (after one colcon build humanoi_description, as the log says)
+Square size doesn't affect the lens values (fx fy cx cy don't depend on board size) but the depth check depends on it directly — square must be
+the size measured on the paper (printers often shrink: 30 mm squares come out 28.2 mm) and the board must be flat
+Still disagrees with depth -> check with a tape measure which one is off: ros2 run humanoi_vision check_depth_scale
 """
 import threading
 import time
@@ -30,28 +30,28 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 
-DEFAULT_FX = 570.3422047415297   # ค่ากลางของไดรเวอร์ — ไว้เทียบว่าคลาดไปเท่าไร
-# ช่วงที่อยากให้ครอบคลุมในแต่ละแกน (ตาม camera_calibration ของ ROS): x, y = ตำแหน่งกลางกระดาษ (0-1),
-# size = ขนาดกระดาษในภาพ, skew = ความเอียง (0-1)
+DEFAULT_FX = 570.3422047415297   # driver's generic value — to compare how far off it was
+# Range we want covered on each axis (as in ROS camera_calibration): x, y = board center position (0-1),
+# size = board size in the image, skew = tilt (0-1)
 COVER_SPAN = {"x": 0.6, "y": 0.6, "size": 0.25, "skew": 0.5}
-MAX_SAMPLES = 40   # ครบเท่านี้คำนวณเลยแม้บางแกนยังไม่เต็ม (ROS ก็ใช้ 40)
-SAMPLES_FILE = "/tmp/calibrate_color_samples.npz"   # มุมตาราง + depth ของทุกภาพที่ใช้คำนวณรอบล่าสุด
-HINTS = {  # สิ่งที่ให้ทำเมื่อแกนนั้นยังครอบคลุมน้อยสุด (ไทยไว้ใน log, อังกฤษไว้บนภาพ — OpenCV เขียนไทยไม่ได้)
-    "x": ("ขยับกระดาษไปทางซ้าย/ขวาของภาพให้สุด", "move LEFT / RIGHT"),
-    "y": ("ขยับกระดาษขึ้น/ลงให้สุดขอบภาพ", "move UP / DOWN"),
-    "size": ("ถือใกล้กล้องขึ้น แล้วถอยออกไกลๆ", "move CLOSER / FARTHER"),
-    "skew": ("เอียงกระดาษ ก้ม/เงย/หมุนซ้ายขวา ~30°", "TILT the board"),
+MAX_SAMPLES = 40   # solve at this many even if some axes aren't full yet (ROS uses 40 too)
+SAMPLES_FILE = "/tmp/calibrate_color_samples.npz"   # board corners + depth of every image used in the last solve
+HINTS = {  # what to do when that axis has the least coverage (full text for the log, short text for the image)
+    "x": ("move the board all the way to the left/right of the image", "move LEFT / RIGHT"),
+    "y": ("move the board up/down to the image edges", "move UP / DOWN"),
+    "size": ("hold it closer to the camera, then move far back", "move CLOSER / FARTHER"),
+    "skew": ("tilt the board down/up/turn left-right ~30°", "TILT the board"),
 }
 
 
 def board_features(corners, cols, rows, w, h):
-    """จุดเด่นของท่ากระดาษ: ตำแหน่งกลาง (x, y) ขนาด และความเอียง — ไว้ตัดสินว่าท่าใหม่ต่างจากเดิมพอไหม"""
+    """Board pose features: center (x, y), size and tilt — to decide whether a new pose is different enough"""
     pts = corners.reshape(-1, 2)
-    quad = np.array([pts[0], pts[cols - 1], pts[-1], pts[-cols]], np.float32)  # มุมนอก 4 มุม
+    quad = np.array([pts[0], pts[cols - 1], pts[-1], pts[-cols]], np.float32)  # 4 outer corners
     cx, cy = pts.mean(axis=0)
     area = cv2.contourArea(quad)
-    # ความเอียง = มุมที่มุมบนซ้ายของกระดาษต่างจาก 90° คูณ 2 (สูตรของ ROS) — กระดาษตรงหน้า = 0
-    # (เอียงกระดาษ 30° มุมในภาพเปลี่ยนแค่ ~5° เลยต้องขยาย ไม่งั้นแถบนี้แทบไม่ขยับ)
+    # tilt = how far the board's top-left corner angle is from 90°, times 2 (ROS formula) — board facing the camera = 0
+    # (tilting the board 30° changes the image angle only ~5°, so scale it up or this bar barely moves)
     a, b = quad[1] - quad[0], quad[3] - quad[0]
     angle = np.arccos(np.clip(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9), -1, 1))
     return {"x": cx / w, "y": cy / h, "size": float(np.sqrt(area / (w * h))),
@@ -59,7 +59,7 @@ def board_features(corners, cols, rows, w, h):
 
 
 def depth_at_corners(depth_msg, color_msg, corners):
-    """ระยะ depth (m) ที่แต่ละมุมของตาราง — None ถ้า depth ไม่ได้จัดตรงกับภาพสีหรือวัดไม่ได้เกินครึ่ง"""
+    """Depth distance (m) at each board corner — None if depth isn't aligned to the color image or more than half can't be measured"""
     if (depth_msg is None or depth_msg.header.frame_id != color_msg.header.frame_id
             or (depth_msg.width, depth_msg.height) != (color_msg.width, color_msg.height)
             or depth_msg.encoding not in ("16UC1", "mono16")):
@@ -78,14 +78,14 @@ class CalibrateColor(Node):
     def __init__(self):
         super().__init__("calibrate_color")
         self.declare_parameter("image_topic", "/camera/color/image_raw")
-        # depth ที่จัดตรงกับภาพสีแล้ว (depth_registration) — ใช้ตรวจผลกับระยะจริง ไม่มีก็แค่ข้ามการตรวจ
+        # depth aligned to the color image (depth_registration) — used to check the result against real distance; if missing, the check is skipped
         self.declare_parameter("depth_topic", "/camera/depth/image_raw")
-        self.declare_parameter("cols", 9)          # มุมด้านใน (ไม่ใช่จำนวนช่อง)
+        self.declare_parameter("cols", 9)          # inner corners (not number of squares)
         self.declare_parameter("rows", 6)
-        self.declare_parameter("square", 0.025)    # เมตร
-        self.declare_parameter("samples", 30)      # ขั้นต่ำก่อนคำนวณ (ถ้าครอบคลุมครบ) — ไม่ครบก็คำนวณที่ 40
+        self.declare_parameter("square", 0.025)    # meters
+        self.declare_parameter("samples", 30)      # minimum before solving (if coverage is full) — otherwise solves at 40
         self.declare_parameter("out", "/humanoi_ws/src/humanoi_description/config/astra_color.yaml")
-        # true = เปิดหน้าต่างภาพบนจอ Pi ด้วย (ต้องมี DISPLAY + XAUTHORITY — ใช้ scripts/calibrate_camera.sh)
+        # true = also open an image window on the Pi screen (needs DISPLAY + XAUTHORITY — use scripts/calibrate_camera.sh)
         self.declare_parameter("show", False)
 
         self.cols = int(self._param("cols"))
@@ -98,7 +98,7 @@ class CalibrateColor(Node):
         self.objp = np.zeros((self.rows * self.cols, 3), np.float32)
         self.objp[:, :2] = np.mgrid[0:self.cols, 0:self.rows].T.reshape(-1, 2) * self.square
 
-        self.samples = []        # [(corners, features, ระยะ depth ที่แต่ละมุม (m) หรือ None)]
+        self.samples = []        # [(corners, features, depth at each corner (m) or None)]
         self.size = None         # (w, h)
         self.done = False
         self.img_pub = self.create_publisher(CompressedImage, "/calibration/image/compressed", 2)
@@ -114,8 +114,8 @@ class CalibrateColor(Node):
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
         self.get_logger().info(
-            f"รอภาพ — ถือตารางหมากรุก {self.cols}x{self.rows} มุม (ช่อง {self.square * 1000:.0f} mm) หน้ากล้อง "
-            f"ห่าง ~0.4-1.2 m แล้วค่อยๆ ขยับ/เอียงไปทั่วภาพ · ดูใน Foxglove: /calibration/image/compressed")
+            f"Waiting for images — hold the {self.cols}x{self.rows}-corner checkerboard ({self.square * 1000:.0f} mm squares) in front of the camera "
+            f"~0.4-1.2 m away, then slowly move/tilt it over the whole image · view in Foxglove: /calibration/image/compressed")
 
     def _param(self, name):
         return self.get_parameter(name).value
@@ -130,18 +130,18 @@ class CalibrateColor(Node):
             self._depth = msg
 
     def coverage(self):
-        """แต่ละแกนครอบคลุมไปแล้วกี่ส่วนของช่วงที่ต้องการ (0-1)"""
+        """How much of the wanted range each axis has covered so far (0-1)"""
         if not self.samples:
             return {k: 0.0 for k in COVER_SPAN}
         out = {}
         for k, span in COVER_SPAN.items():
             vals = [s[1][k] for s in self.samples]
-            lo = 0.0 if k == "skew" else min(vals)   # skew นับจาก 0 (กระดาษตรงหน้า)
+            lo = 0.0 if k == "skew" else min(vals)   # skew counts from 0 (board facing the camera)
             out[k] = min(1.0, (max(vals) - lo) / span)
         return out
 
     def _is_new_pose(self, feat):
-        # ระยะรวมของ 4 แกนจากทุกภาพที่เก็บแล้ว ต้องเกิน 0.2 (ค่าเดียวกับ camera_calibration ของ ROS)
+        # summed distance over the 4 axes from every captured image must exceed 0.2 (same as ROS camera_calibration)
         return all(sum(abs(feat[k] - s[1][k]) for k in feat) > 0.2 for s in self.samples)
 
     def _loop(self):
@@ -161,7 +161,7 @@ class CalibrateColor(Node):
             rgb = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3]
             rgb = rgb.reshape(msg.height, msg.width, 3)
             bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR) if msg.encoding == "rgb8" else rgb.copy()
-            if self.done:  # คำนวณเสร็จแล้ว — แค่โชว์ภาพสดพร้อมผล จนกว่าจะกด Ctrl+C
+            if self.done:  # already solved — just show the live image with the result until Ctrl+C
                 self._output(bgr, False, None, "REJECTED - redo (see terminal)" if np.isnan(self.rms)
                              else f"DONE rms {self.rms:.2f}px - Ctrl+C")
                 continue
@@ -173,8 +173,8 @@ class CalibrateColor(Node):
             status = "NO BOARD"
             if found:
                 corners = cv2.cornerSubPix(gray, corners, (5, 5), (-1, -1), criteria)
-                # กระดาษต้องนิ่ง: มุมขยับจากภาพก่อนหน้าเฉลี่ยไม่เกิน 0.7 พิกเซล ติดกัน 3 ภาพ
-                # (ถือด้วยมือแล้วขยับนิดเดียวก็เบลอ/เบี้ยวจาก rolling shutter -> rms สูง fx เพี้ยน)
+                # board must be still: corners move less than 0.7 px on average from the previous image, 3 images in a row
+                # (a slight hand movement blurs/skews it from rolling shutter -> high rms, wrong fx)
                 moving = prev is None or float(np.abs(corners - prev).mean()) >= 0.7
                 still_frames = 0 if moving else still_frames + 1
                 feat = board_features(corners, self.cols, self.rows, w, h)
@@ -198,13 +198,13 @@ class CalibrateColor(Node):
             if enough or len(self.samples) >= MAX_SAMPLES:
                 self._calibrate()
         if self.show:
-            cv2.destroyAllWindows()  # คำสั่งหน้าต่างทุกตัวต้องอยู่ thread เดียวกัน (Qt)
+            cv2.destroyAllWindows()  # all window calls must be on the same thread (Qt)
 
     def _output(self, bgr, found, corners, status):
-        """ส่งภาพที่วาดผลแล้วไป Foxglove (ถ้ามีคนดู) และหน้าต่างบนจอ Pi (ถ้า show:=true)"""
+        """Send the annotated image to Foxglove (if anyone is watching) and to the window on the Pi screen (if show:=true)"""
         try:
             to_foxglove = self.img_pub.get_subscription_count() > 0
-        except Exception:  # Ctrl+C ปิด context ไปก่อน thread นี้จะหยุด
+        except Exception:  # Ctrl+C closed the context before this thread stopped
             if self._running:
                 raise
             return
@@ -218,7 +218,7 @@ class CalibrateColor(Node):
         if self.show:
             if not getattr(self, "_window", False):
                 cv2.namedWindow("calibrate_color", cv2.WINDOW_NORMAL)
-                cv2.resizeWindow("calibrate_color", 960, 720)  # ใหญ่ขึ้น มองจากระยะถือกระดาษได้
+                cv2.resizeWindow("calibrate_color", 960, 720)  # bigger, so it's readable from where you hold the board
                 self._window = True
             cv2.imshow("calibrate_color", img)
             cv2.waitKey(1)
@@ -228,7 +228,7 @@ class CalibrateColor(Node):
         weakest = min(cov, key=cov.get)
         bars = " ".join(f"{k}:{int(100 * v):3d}%" for k, v in cov.items())
         self.get_logger().info(
-            f"เก็บภาพ {len(self.samples)}/{self.min_samples} · {bars} · ต่อไป: {HINTS[weakest][0]}")
+            f"Captured {len(self.samples)}/{self.min_samples} · {bars} · next: {HINTS[weakest][0]}")
 
     def _annotate(self, bgr, found, corners, status):
         img = bgr.copy()
@@ -252,44 +252,44 @@ class CalibrateColor(Node):
         self.done = True
         w, h = self.size
         samples = list(self.samples)
-        # ไม่หาค่าความโค้งแบบเอียง (p1 p2) และ k3: เลนส์เว็บแคมแทบไม่มี แต่ถ้าปล่อยให้หา มันจะเลื่อนจุดกลางภาพ
-        # (cx) ไปชดเชยกันจนได้ค่าผิดที่ "ดูพอดี" — รอบแรก 15 ต.ค. ได้ fx 647 cx 373 ซึ่งระยะผิดจาก depth 12.5%
+        # Don't solve tangential distortion (p1 p2) or k3: webcam lenses have almost none, but if left free they shift the image center
+        # (cx) to compensate, giving wrong values that "look like a good fit" — the first run on 15 Oct gave fx 647 cx 373, 12.5% off from depth
         flags = cv2.CALIB_ZERO_TANGENT_DIST | cv2.CALIB_FIX_K3
 
         def run(subset):
             return cv2.calibrateCamera([self.objp] * len(subset), [s[0] for s in subset], (w, h),
                                        None, None, flags=flags)
 
-        self.get_logger().info(f"คำนวณจาก {len(samples)} ภาพ ...")
-        try:  # เก็บภาพที่ใช้ไว้ตรวจซ้ำภายหลังได้โดยไม่ต้องถือกระดาษใหม่
+        self.get_logger().info(f"Solving from {len(samples)} images ...")
+        try:  # save the images used, so they can be rechecked later without holding the board again
             np.savez(SAMPLES_FILE, size=np.array([w, h]), objp=self.objp,
                      corners=np.array([s[0] for s in samples]),
                      depths=np.array([s[2] if s[2] is not None else np.full(len(self.objp), np.nan) for s in samples]))
         except OSError as e:
-            self.get_logger().warning(f"บันทึก {SAMPLES_FILE} ไม่ได้: {e}")
+            self.get_logger().warning(f"Could not save {SAMPLES_FILE}: {e}")
         rms, K, D, rvecs, tvecs = run(samples)
-        # ตัดภาพที่คลาดมากผิดปกติ (เช่น ตอนกระดาษงอ) แล้วคำนวณใหม่หนึ่งรอบ
+        # drop images with unusually large error (e.g. when the board bent) and solve once more
         errs = [cv2.norm(s[0], cv2.projectPoints(self.objp, r, t, K, D)[0], cv2.NORM_L2) / np.sqrt(len(s[0]))
                 for s, r, t in zip(samples, rvecs, tvecs)]
         keep = [s for s, e in zip(samples, errs) if e <= max(3 * np.median(errs), 0.3)]
         if len(keep) < len(samples) and len(keep) >= 10:
-            self.get_logger().info(f"ตัดภาพที่คลาดผิดปกติ {len(samples) - len(keep)} ภาพ แล้วคำนวณใหม่")
+            self.get_logger().info(f"Dropped {len(samples) - len(keep)} outlier images, solving again")
             samples = keep
             rms, K, D, rvecs, tvecs = run(samples)
 
         self.rms = rms
         fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
         d = D.ravel()[:5]
-        quality = "ดีมาก" if rms < 0.3 else "ดี" if rms < 0.6 else "พอใช้" if rms < 1.0 else "แย่ — ควรทำใหม่"
+        quality = "very good" if rms < 0.3 else "good" if rms < 0.6 else "fair" if rms < 1.0 else "poor — redo it"
         self.get_logger().info(
-            f"คำนวณได้: rms {rms:.3f} px ({quality}) · fx {fx:.1f} fy {fy:.1f} cx {cx:.1f} cy {cy:.1f} · "
-            f"dist {np.round(d, 4).tolist()} · fx ต่างจากค่ากลาง {100 * (fx / DEFAULT_FX - 1):+.1f}%")
+            f"Result: rms {rms:.3f} px ({quality}) · fx {fx:.1f} fy {fy:.1f} cx {cx:.1f} cy {cy:.1f} · "
+            f"dist {np.round(d, 4).tolist()} · fx differs from the generic value by {100 * (fx / DEFAULT_FX - 1):+.1f}%")
 
-        # ตรวจกับของจริง: ระยะตารางที่คิดจากค่าเลนส์ใหม่ (รู้ขนาดช่อง) เทียบกับระยะที่เซนเซอร์ depth วัดได้
-        # ค่าเลนส์ผิด -> ระยะผิดตามสัดส่วน fx — rms ต่ำอย่างเดียวพิสูจน์ไม่ได้ (รอบแรก rms ดูดีแต่ fx ผิด 13%)
-        # ดู "ความชัน" ข้ามหลายระยะ ไม่ใช่อัตราส่วนตรงๆ: จุดศูนย์ของ depth ไม่ได้อยู่ที่จุดศูนย์เลนส์สี (Astra Pro
-        # เหลื่อมกัน ~3 cm) อัตราส่วนเลยฟ้องผิด ~5% ทั้งที่ fx ถูก (ตรวจด้วย check_depth_scale 15 ต.ค.)
-        pairs = []  # (depth, ระยะจากค่าเลนส์) ค่ากลางต่อภาพ ที่มุมเดียวกัน
+        # Check against reality: board distance from the new lens values (square size known) vs. the depth sensor reading
+        # wrong lens values -> distance off in proportion to fx — low rms alone proves nothing (first run had good rms but fx 13% off)
+        # Look at the "slope" across several distances, not the plain ratio: the depth zero point is not at the color lens center (Astra Pro
+        # offset ~3 cm), so the ratio shows ~5% error even when fx is right (checked with check_depth_scale 15 Oct)
+        pairs = []  # (depth, distance from lens values) median per image, at the same corners
         for s, r, t in zip(samples, rvecs, tvecs):
             if s[2] is not None:
                 z_lens = (self.objp @ cv2.Rodrigues(r)[0].T + t.reshape(1, 3))[:, 2]
@@ -300,46 +300,46 @@ class CalibrateColor(Node):
         if len(pairs) >= 8 and np.ptp(zd) >= 0.2:
             slope, offset = np.polyfit(zd, zl, 1)
             fit = np.abs(zl - (slope * zd + offset)) <= max(3 * np.median(np.abs(zl - (slope * zd + offset))), 0.005)
-            slope, offset = np.polyfit(zd[fit], zl[fit], 1)  # ตัดภาพที่ depth วัดพลาดแล้ว fit ใหม่
+            slope, offset = np.polyfit(zd[fit], zl[fit], 1)  # drop images where depth misread, then refit
             diff = 100 * (slope - 1)
             self.get_logger().info(
-                f"ตรวจกับ depth ({fit.sum()} ภาพ ระยะ {zd.min():.2f}-{zd.max():.2f} m): สเกลต่างจาก depth {diff:+.1f}% "
-                f"· ระยะจากเลนส์สีมากกว่า depth {100 * (offset + (slope - 1) * zd.mean()):+.1f} cm (จุดศูนย์เหลื่อมกัน)")
+                f"Depth check ({fit.sum()} images, {zd.min():.2f}-{zd.max():.2f} m): scale differs from depth by {diff:+.1f}% "
+                f"· color lens distance exceeds depth by {100 * (offset + (slope - 1) * zd.mean()):+.1f} cm (zero point offset)")
             bad = abs(diff) > 4.0
-            note = f"rms {rms:.3f} px · สเกลต่างจาก depth {diff:+.1f}% ({fit.sum()} ภาพ {zd.min():.2f}-{zd.max():.2f} m)"
+            note = f"rms {rms:.3f} px · scale differs from depth by {diff:+.1f}% ({fit.sum()} images {zd.min():.2f}-{zd.max():.2f} m)"
         elif pairs:
-            # ระยะที่ถือแคบเกินจะแยกสเกลออกจากระยะเหลื่อม — ใช้อัตราส่วน (ฟ้องเกินจริงได้ ~5% จากระยะเหลื่อม)
+            # distance range too narrow to separate scale from offset — use the ratio (can overstate by ~5% due to the offset)
             diff = 100 * (float(np.median(zl / zd)) - 1)
             self.get_logger().warning(
-                f"ระยะที่ถือแคบเกิน ({zd.min():.2f}-{zd.max():.2f} m) ตรวจสเกลไม่ได้ — ใช้อัตราส่วนแทน: {diff:+.1f}% "
-                "· ครั้งหน้าถือทั้งใกล้ ~0.5 m และไกล ~1.1 m")
+                f"Distance range too narrow ({zd.min():.2f}-{zd.max():.2f} m) to check scale — using the ratio instead: {diff:+.1f}% "
+                "· next time hold it both near ~0.5 m and far ~1.1 m")
             bad = abs(diff) > 8.0
-            note = f"rms {rms:.3f} px · ระยะต่างจาก depth {diff:+.1f}% ({len(pairs)} ภาพ ช่วงระยะแคบ)"
+            note = f"rms {rms:.3f} px · distance differs from depth by {diff:+.1f}% ({len(pairs)} images, narrow range)"
         else:
-            self.get_logger().warning("ไม่มีข้อมูล depth ให้ตรวจ (depth_registration ปิดอยู่?) — ข้ามการตรวจ")
+            self.get_logger().warning("No depth data to check against (depth_registration off?) — skipping the check")
             bad = odd
-            note = f"rms {rms:.3f} px · ไม่ได้ตรวจกับ depth"
+            note = f"rms {rms:.3f} px · not checked against depth"
         if bad:
             self._write_yaml(w, h, K, d, self.out + ".rejected", note)
             self.get_logger().error(
-                f"ไม่ใช้ผลนี้ — ค่าไม่สอดคล้องกับของจริง (เก็บไว้ดูที่ {self.out}.rejected) · ทำใหม่: ถือกระดาษ"
-                "ให้ทั่วภาพทั้ง 9 ตำแหน่ง (โดยเฉพาะมุมภาพ) ทั้งใกล้/ไกล และเอียงหลายทิศ")
+                f"Result NOT used — values don't match reality (kept for review in {self.out}.rejected) · redo: hold the board "
+                "over all 9 areas of the image (especially the corners), near/far, and tilted in several directions")
             self.rms = float("nan")
             return
         if odd:
-            self.get_logger().warning("fx/fy หรือจุดกลางภาพแปลกกว่าปกติเล็กน้อย แต่ระยะตรงกับ depth จึงยังใช้ได้")
+            self.get_logger().warning("fx/fy or the image center is slightly unusual, but distance matches depth, so it is still usable")
         self._write_yaml(w, h, K, d, self.out, note)
         self.get_logger().info(
-            f"บันทึกแล้ว: {self.out} · ใช้งาน: colcon build --symlink-install --packages-select "
-            "humanoi_description แล้วเปิดกล้องใหม่ (camera.launch.py โหลดไฟล์นี้เอง) · กด Ctrl+C ออกได้")
+            f"Saved: {self.out} · to use it: colcon build --symlink-install --packages-select "
+            "humanoi_description, then restart the camera (camera.launch.py loads this file itself) · press Ctrl+C to exit")
 
     def _write_yaml(self, w, h, K, d, path, note):
         def row(vals):
             return "[" + ", ".join(f"{v:.6f}" for v in vals) + "]"
         P = [K[0, 0], 0.0, K[0, 2], 0.0, 0.0, K[1, 1], K[1, 2], 0.0, 0.0, 0.0, 1.0, 0.0]
         text = (
-            f"# ค่าเลนส์กล้องสี Astra Pro — สร้างโดย humanoi_vision calibrate_color "
-            f"{time.strftime('%Y-%m-%d %H:%M %Z')} จาก {len(self.samples)} ภาพ\n"
+            f"# Astra Pro color camera lens values — made by humanoi_vision calibrate_color "
+            f"{time.strftime('%Y-%m-%d %H:%M %Z')} from {len(self.samples)} images\n"
             f"# {note}\n"
             f"image_width: {w}\nimage_height: {h}\ncamera_name: rgb_camera\n"
             f"camera_matrix:\n  rows: 3\n  cols: 3\n  data: {row(K.ravel())}\n"

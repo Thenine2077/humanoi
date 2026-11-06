@@ -3,7 +3,7 @@
 <package format="3">
   <name>humanoi_base</name>
   <version>0.0.1</version>
-  <description>สะพาน /cmd_vel -> USB serial -> Arduino (relay H-bridge) สำหรับทดสอบ M3 บนโต๊ะ</description>
+  <description>Bridge /cmd_vel -> USB serial -> Arduino (relay H-bridge) for the M3 bench test</description>
   <maintainer email="nayzalovehrk@gmail.com">User</maintainer>
   <license>MIT</license>
 

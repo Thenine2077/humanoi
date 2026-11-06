@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""rc_arm_trigger — โยกสวิตช์บนรีโมท FlySky แล้วสั่งแขน AR4 เล่นโปรแกรม / หยุด
+"""rc_arm_trigger — flip a switch on the FlySky RC remote to make the AR4 arm play a program / stop
 
-  SWB ขึ้น -> ลง : เล่นโปรแกรม (พารามิเตอร์ program_swb ค่าเริ่ม "1") ผ่าน /arm/run
-  SWD ขึ้น -> ลง : หยุดแขน (/arm/stop) — และระหว่างที่ SWD ลงค้างอยู่ SWB สั่งอะไรไม่ได้
+  SWB up -> down : play a program (parameter program_swb, default "1") via /arm/run
+  SWD up -> down : stop the arm (/arm/stop) — and while SWD stays down, SWB does nothing
 
-ตำแหน่งสวิตช์มาจาก Mega (firmware/humanoi_base_mega) เป็นบรรทัด "SW:BxDy" ที่ relay_bridge
-ส่งต่อมาใน /motor_state  x, y = U (ขึ้น) | D (ลง) | - (ไม่รู้: รีโมทดับ ตัวรับส่งค่า failsafe)
+Switch positions come from the Mega (firmware/humanoi_base_mega) as "SW:BxDy" lines that relay_bridge
+forwards on /motor_state  x, y = U (up) | D (down) | - (unknown: remote off, receiver sending failsafe values)
 
-กันสั่งมั่ว
-  - สั่งเฉพาะ "จังหวะโยก" ขึ้น -> ลง สวิตช์ลงค้างไว้ไม่สั่งซ้ำ จะสั่งอีกต้องยกขึ้นแล้วโยกลงใหม่
-  - ต้องเห็นสวิตช์ "ขึ้น" ก่อนหนึ่งครั้ง หลังเปิดโหนดหรือหลังรีโมทหลุด
-    (เปิดระบบตอนสวิตช์ลงอยู่ หรือสัญญาณกลับมาตอนสวิตช์ลงอยู่ = ไม่สั่ง)
-  - "-" ทั้งสองตัว (รีโมทหลุด) ล้างสถานะ ต้องเห็นขึ้นใหม่ก่อน
-  - ใช้สวิตช์ 3 ระดับแทนได้ (เช่น SWC ตั้งเป็น CH6): ตำแหน่งกลางไม่นับ บนสุด = พร้อม ล่างสุด = สั่ง
+Guards against accidental commands
+  - fires only on a "flip" up -> down; a switch held down doesn't fire again — to fire again, flip it up and back down
+  - must see the switch "up" once first, after the node starts or after the remote drops out
+    (system started with the switch down, or signal returns with the switch down = no command)
+  - "-" on both (remote lost) clears the state; must see up again first
+  - a 3-position switch can be used instead (e.g. SWC set as CH6): middle position is ignored, top = ready, bottom = fire
 
-ต้องเปิด relay_bridge (Mega) และ arm_program (แขน) อยู่ด้วย
+relay_bridge (Mega) and arm_program (arm) must be running too
   ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:=1
 """
 import rclpy
@@ -24,14 +24,14 @@ from std_msgs.msg import Empty, String
 
 
 class Switch:
-    """ตำแหน่งสวิตช์ 2 ทาง + กลไกต้องเห็น 'ขึ้น' ก่อนถึงจะนับการโยกลง"""
+    """2-position switch state + must see 'up' first before a flip down counts"""
 
     def __init__(self):
-        self.pos = None     # 'U' | 'D' | None (ไม่รู้)
-        self.ready = False  # เห็นขึ้นแล้ว พร้อมนับการโยกลงครั้งถัดไป
+        self.pos = None     # 'U' | 'D' | None (unknown)
+        self.ready = False  # has seen up, ready to count the next flip down
 
     def update(self, p):
-        """รับตำแหน่งล่าสุด คืน True ถ้าเป็นจังหวะโยก ขึ้น -> ลง ที่นับได้"""
+        """Take the latest position; return True if this is a countable up -> down flip"""
         fired = p == "D" and self.pos == "U" and self.ready
         if p == "U":
             self.ready = True
@@ -44,7 +44,7 @@ class Switch:
 class RcArmTrigger(Node):
     def __init__(self):
         super().__init__("rc_arm_trigger")
-        # dynamic_typing: ชื่อโปรแกรมเป็นตัวเลขได้ ("-p program_swb:=1" ROS อ่านเป็น int ไม่ใช่ string)
+        # dynamic_typing: program names can be numbers ("-p program_swb:=1" ROS reads it as int, not string)
         self.declare_parameter("program_swb", "1", ParameterDescriptor(dynamic_typing=True))
         self.declare_parameter("state_topic", "motor_state")
         self.program = str(self.get_parameter("program_swb").value)
@@ -59,7 +59,7 @@ class RcArmTrigger(Node):
             String, self.get_parameter("state_topic").value, self.on_state, 50)
         self.create_subscription(String, "/arm/done", self.on_done, 10)
         self.get_logger().info(
-            f"rc_arm_trigger พร้อม — SWB โยกลง = เล่นโปรแกรม '{self.program}', SWD โยกลง = หยุดแขน")
+            f"rc_arm_trigger ready — SWB flip down = play program '{self.program}', SWD flip down = stop arm")
 
     def on_state(self, msg):
         line = msg.data.strip()
@@ -68,32 +68,32 @@ class RcArmTrigger(Node):
         b, d = line[4], line[6]
         if line != self.last_raw:
             self.last_raw = line
-            mid = lambda p: "กลาง" if (p == "-" and (b, d) != ("-", "-")) else p
-            self.get_logger().info(f"สวิตช์ SWB={mid(b)} SWD={mid(d)}")
+            mid = lambda p: "mid" if (p == "-" and (b, d) != ("-", "-")) else p
+            self.get_logger().info(f"switches SWB={mid(b)} SWD={mid(d)}")
 
-        # "-" ทั้งคู่ = รีโมทดับ/หลุด (Mega ตรวจจาก SWA แล้วส่ง "-" ทุกตัว) -> ล้างสถานะ ต้องเห็นขึ้นใหม่
-        # "-" ตัวเดียวแต่อีกตัวปกติ = ตำแหน่งกลางของสวิตช์ 3 ระดับ (เช่น SWC ~1500) หรืออ่านพลาดครั้งเดียว
-        #   -> ข้ามไป ถือว่ายังอยู่ตำแหน่งเดิม: บน -> กลาง -> ล่าง ยังนับเป็นโยกลง 1 ครั้ง
-        #      และค้างล่างแล้วอ่านพลาดแวบเดียวก็ไม่สั่งซ้ำ
+        # "-" on both = remote off/lost (Mega detects it from SWA and sends "-" for all) -> clear state, must see up again
+        # "-" on one while the other is normal = middle position of a 3-position switch (e.g. SWC ~1500) or a single misread
+        #   -> skip it, treat it as still in the previous position: top -> middle -> bottom still counts as 1 flip down
+        #      and a momentary misread while held down doesn't fire again
         lost = b == "-" and d == "-"
         if not lost and b == "-":
             b = None
         if not lost and d == "-":
             d = None
 
-        # SWD ก่อน — ถ้าโยกทั้งคู่ในจังหวะเดียวกัน ให้หยุดชนะ
+        # SWD first — if both flip in the same cycle, stop wins
         if d is not None and self.swd.update(d):
             self.stop_pub.publish(Empty())
-            self.get_logger().warn("SWD โยกลง -> หยุดแขน (/arm/stop)")
+            self.get_logger().warn("SWD flipped down -> stop arm (/arm/stop)")
         if b is not None and self.swb.update(b):
             if self.swd.pos == "D":
-                self.get_logger().warn("SWB โยกลง แต่ SWD ลงอยู่ (หยุด) -> ไม่สั่ง ยก SWD ขึ้นก่อน")
+                self.get_logger().warn("SWB flipped down but SWD is down (stop) -> not firing; raise SWD first")
             else:
                 self.run_pub.publish(String(data=self.program))
-                self.get_logger().info(f"SWB โยกลง -> เล่นโปรแกรม '{self.program}'")
+                self.get_logger().info(f"SWB flipped down -> play program '{self.program}'")
 
     def on_done(self, msg):
-        self.get_logger().info(f"แขนรายงาน: {msg.data}")
+        self.get_logger().info(f"arm reports: {msg.data}")
 
 
 def main():

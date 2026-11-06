@@ -1,60 +1,60 @@
 #!/usr/bin/env bash
-# arm — คำสั่งลัดคุมแขน AR4 สองตัว (ซ้าย = แขน 1, ขวา = แขน 2) บน Raspberry Pi (รันนอก container ได้เลย)
-# ติดตั้งเป็นคำสั่ง `arm` ด้วย alias ใน ~/.bashrc:  alias arm='bash ~/Humanoi/scripts/arm.sh'
-# ดูคำสั่งทั้งหมด:  arm help      คู่มือเต็ม: docs/AR4_ARM_COMMANDS.md
-# ระบบสองแขน = แพ็กเกจ ar_dual (โมเดลรวมสองแขน + เสา, ros2_control Teensy สองตัว, MoveIt เช็กการชน)
+# arm — shortcut commands for the two AR4 arms (left = arm 1, right = arm 2) on the Raspberry Pi (runs outside the container)
+# Installed as the `arm` command via an alias in ~/.bashrc:  alias arm='bash ~/Humanoi/scripts/arm.sh'
+# All commands:  arm help      Full manual: docs/AR4_ARM_COMMANDS.md
+# Dual-arm system = package ar_dual (combined model of both arms + mast, ros2_control for two Teensys, MoveIt collision checking)
 set -uo pipefail
 
 C=humanoi_ros
-# พอร์ต Teensy: หาเองทุกครั้งโดยถามชื่อแขนที่เก็บไว้ในบอร์ด (เฟิร์มแวร์ AR4_ROS2_seq v2 + ar_dual/scripts/ar_ports.py)
-# — ย้ายสาย USB ไปพอร์ตไหนของ Pi ก็ได้ (ปิดไฟแขนก่อนถอด/เสียบเสมอ) · ตั้งชื่อครั้งแรก/หลังเปลี่ยนบอร์ด: arm identify
-# (Teensy สองตัวรายงานหมายเลข USB ซ้ำกัน 13173040 /dev/serial/by-id จึงแยกไม่ได้ ส่วน by-path ผูกกับพอร์ต)
-# บังคับพอร์ตเองได้: LEFT_TEENSY=/dev/serial/by-path/... RIGHT_TEENSY=... arm start
-# Nano (CH340) ก็ไม่มีหมายเลขเฉพาะ — ยังไม่ได้ใช้ใน ROS (มือจับ) ยังไม่ได้ทำให้หาเอง
+# Teensy ports: found every time by asking each board for the arm name stored in it (firmware AR4_ROS2_seq v2 + ar_dual/scripts/ar_ports.py)
+# — USB cables can use any Pi port (always cut arm power before unplugging/plugging) · name the boards first time / after a swap: arm identify
+# (both Teensys report the same USB serial number 13173040, so /dev/serial/by-id can't tell them apart, and by-path is tied to the port)
+# Force the ports manually: LEFT_TEENSY=/dev/serial/by-path/... RIGHT_TEENSY=... arm start
+# The Nano (CH340) has no unique serial either — not used in ROS yet (gripper), no auto-detect yet
 LEFT_TEENSY="${LEFT_TEENSY:-}"
 RIGHT_TEENSY="${RIGHT_TEENSY:-}"
 MEGA=/dev/serial/by-id/usb-Arduino__www.arduino.cc__0042_858303033393517150C0-if00
-# ค่าฐานล้อของ relay_bridge (encoder_map/signs, ขนาดล้อ) — arm wheel-check บันทึกลงไฟล์นี้
+# Base settings for relay_bridge (encoder_map/signs, wheel size) — arm wheel-check saves to this file
 BASE_PARAMS=/humanoi_ws/install/humanoi_base/share/humanoi_base/config/base.yaml
-# ลำดับข้อต่อตอน calibrate ทุกข้อ (arm calibrate <แขน> / all · arm recal) — ทีละข้อ ข้อที่เสร็จไปท่าหลัง calibrate
-# (ar_dual/config/zero_trims.yaml) ทันทีก่อนข้อถัดไป · ได้จากจำลองการกวาดทุกลำดับในโมเดลแขน+มือ+เสา (6 พ.ย. 2026)
-# จากทุกท่าที่สอนไว้ + ท่าที่ J1 ห้อยตอนตัดไฟ (ไม่ชนเลย) + ท่าสุ่ม 300 ท่า/แขน (ชน 4-5% เทียบ 6 5 4 2 3 1 ที่ 8-9%):
-# 2 ก่อน (ไฟดับตอนแขนยกเข้าหาตัว หมุนข้อมือก่อน มือชนเสา) · 6 ก่อน 5 (ขวา: ข้อ 5 พับตอนข้อ 6 ค้างปลาย มือชน
-# link 4) · 3 หลัง 2 (ข้อ 3 ไปปลาย +52° ตอนแขนยก มือชนเสา) · 1 สุดท้าย (ภาระ J1 = 100% ของ arm j1-load)
-# ห้ามรวมข้อ 5 กับ 6 เป็นกลุ่มเดียว (เลขติดกัน "56" = พร้อมกัน) ตอนติดมือ
+# Joint order for calibrating all joints (arm calibrate <arm> / all · arm recal) — one at a time; each finished joint goes to the after-calibration pose
+# (ar_dual/config/zero_trims.yaml) right away, before the next joint · chosen by simulating every order in the arm+hand+mast model (6 Nov 2026)
+# from every taught pose + the pose J1 sags to when power is cut (no collisions) + 300 random poses/arm (4-5% collide vs 8-9% for 6 5 4 2 3 1):
+# 2 first (power cut with the arm raised toward the body: wrist first = hand hits the mast) · 6 before 5 (right: J5 folds while J6 is at its end, hand hits
+# link 4) · 3 after 2 (J3 goes to its +52° end while the arm is raised, hand hits the mast) · 1 last (J1 load = 100% in arm j1-load)
+# Never group joints 5 and 6 together (adjacent digits "56" = simultaneously) while the hand is mounted
 LEFT_CAL_ORDER="2 6 5 4 3 1"
 RIGHT_CAL_ORDER="2 6 5 4 3 1"
 
-ros() { docker exec "$C" /entrypoint.sh "$@"; }          # คำสั่งสั้น ไม่ต้องโต้ตอบ
-ros_tty() { docker exec -it "$C" /entrypoint.sh "$@"; }  # คำสั่งที่เปิดค้าง กด Ctrl+C ได้
+ros() { docker exec "$C" /entrypoint.sh "$@"; }          # short commands, no interaction
+ros_tty() { docker exec -it "$C" /entrypoint.sh "$@"; }  # commands that keep running, Ctrl+C works
 is_running() { docker exec "$C" pgrep -f "$1" >/dev/null 2>&1; }
 
-# กันชน lidar ชั้น Mega (relay_bridge บอก Mega ทิศที่มีของขวาง) — $1 = noguard หรือว่าง
+# lidar guard at the Mega level (relay_bridge tells the Mega which directions are blocked) — $1 = noguard or empty
 guard_note() {
   if [ "${1:-}" = noguard ]; then
-    echo "! กันชน lidar ปิด (noguard) — รีโมทและ ROS วิ่งชนของได้ ใช้ตอนยกล้อจูน/ทดสอบเท่านั้น"
+    echo "! lidar guard OFF (noguard) — RC remote and ROS can drive into things; only for wheels-up tuning/tests"
   else
-    echo "กันชน lidar: Mega ไม่ขับเข้าหาของ (ทั้งรีโมทและ ROS) — ต้องเปิด arm lidar ด้วย ไม่งั้นล้อไม่หมุนทุกทิศ"
-    echo "  ไม่ใช้ lidar (ยกล้อจูน/ทดสอบ): Ctrl+C แล้วเปิดใหม่โดยเติม noguard เช่น arm base noguard"
-    is_running "ldlidar" || echo "  ! lidar ยังไม่เปิด — เปิดอีกหน้าต่าง: arm lidar"
+    echo "lidar guard: Mega won't drive toward obstacles (RC + ROS) — needs arm lidar running, else no wheel turns"
+    echo "  Without lidar (wheels-up tuning/tests): Ctrl+C, then restart with noguard, e.g. arm base noguard"
+    is_running "ldlidar" || echo "  ! lidar not running — open another window: arm lidar"
   fi
 }
 
 need_container() {
   if ! docker ps --format '{{.Names}}' | grep -qx "$C"; then
-    echo "✗ container $C ไม่ได้เปิดอยู่ — สั่ง: cd ~/Humanoi && docker compose up -d"
+    echo "✗ container $C is not running — run: cd ~/Humanoi && docker compose up -d"
     exit 1
   fi
 }
 
-need_no_system() {  # กันเปิดระบบแขนซ้อนสองชุด / calibrate ขณะระบบแขนถือพอร์ตอยู่ (เคยทำให้แขนขยับมั่ว)
+need_no_system() {  # stops a 2nd arm system / calibrate while the arm system holds the ports (this once made the arms move erratically)
   if is_running ros2_control_node; then
-    echo "✗ ระบบแขนเปิดอยู่แล้ว — ห้ามเปิดซ้อน ปิดหน้าต่างเดิมด้วย Ctrl+C หรือสั่ง: arm off"
+    echo "✗ arm system already running — no second copy; close its window (Ctrl+C) or run: arm off"
     exit 1
   fi
 }
 
-resolve_ports() {  # เติม LEFT_TEENSY / RIGHT_TEENSY จากชื่อแขนในบอร์ด (ระบบแขนต้องปิดอยู่ บอร์ดถึงตอบ)
+resolve_ports() {  # fill LEFT_TEENSY / RIGHT_TEENSY from the arm names in the boards (boards only answer while the arm system is off)
   [ -n "$LEFT_TEENSY" ] && [ -n "$RIGHT_TEENSY" ] && return
   local out
   out=$(ros ros2 run ar_dual ar_ports.py) || true
@@ -62,8 +62,8 @@ resolve_ports() {  # เติม LEFT_TEENSY / RIGHT_TEENSY จากชื่�
   [ -n "$RIGHT_TEENSY" ] || RIGHT_TEENSY=$(sed -n 's/.*right=\([^ ]*\).*/\1/p' <<< "$out")
 }
 
-# พอร์ตของแต่ละแขนที่ arm start หาไว้ (ใน container) — ตอนอีกแขนทำงานอยู่ ห้ามถามชื่อจากทุกบอร์ด
-# (บอร์ดที่ ros2_control ใช้อยู่จะได้ข้อความแทรก เคยทำให้แขนขยับมั่ว) จึงใช้พอร์ตที่จำไว้ + เช็กชื่อเฉพาะพอร์ตนั้น
+# Port of each arm as found by arm start (inside the container) — while the other arm is running, never query names on every board
+# (the board ros2_control is using would get stray messages — this once made the arm move erratically), so use the saved port + check its name only
 PORTS_CACHE=/tmp/humanoi_arm_ports
 
 save_ports() {
@@ -74,26 +74,26 @@ cached_port() {  # cached_port <left|right>
   ros cat "$PORTS_CACHE" 2>/dev/null | sed -n "s/^$(echo "$1" | tr a-z A-Z)_TEENSY=//p"
 }
 
-cm_running() { is_running "__node:=$1_controller_manager"; }  # ตัวคุมของแขนนั้น (แยกแขนละโปรเซส)
+cm_running() { is_running "__node:=$1_controller_manager"; }  # that arm's controller (one process per arm)
 
-# arm trim แก้ค่าชดเชยในไฟล์ตอนระบบแขนเปิดอยู่ -> บอร์ดยังใช้ค่าเดิม: ตัวเลขที่ teach / goto ตอนนี้จะคลาดเท่าที่แก้
-# ธงนี้ (ใน container) กัน teach / goto / run จนกว่าบอร์ดตรงกับไฟล์ (arm zero / arm start / recal เช็กผ่าน)
+# arm trim changes trims in the file while the arm system runs -> the board keeps the old ones: teach / goto angles are off by the change
+# This flag (in the container) blocks teach / goto / run until the board matches the file (arm zero / arm start / recal check it)
 TRIM_FLAG=/tmp/humanoi_trim_pending_
 trim_ok() { ros rm -f "$TRIM_FLAG$1"; }
-trim_pending() {  # trim_pending [แขน] — พิมพ์ชื่อแขนที่ค้าง (ไม่มี = exit 1)
+trim_pending() {  # trim_pending [arm] — print the arm names still pending (none = exit 1)
   local out
   out=$(ros sh -c "ls $TRIM_FLAG${1:-}* 2>/dev/null" | sed "s#^$TRIM_FLAG##" | tr '\n' ' ')
   [ -n "$out" ] && echo "${out% }"
 }
-need_no_trim_pending() {  # need_no_trim_pending [แขน]
+need_no_trim_pending() {  # need_no_trim_pending [arm]
   local p
   p=$(trim_pending "${1:-}") || return 0
-  echo "✗ ค่าชดเชยศูนย์แขน $p เพิ่งแก้ (arm trim) แต่บอร์ดยังใช้ค่าเดิม — ตัวเลขข้อจะคลาดเท่าที่แก้"
-  echo "  ใช้ค่าใหม่ก่อน: arm off → arm zero <แขน> → arm start"
+  echo "✗ zero trim of arm $p changed (arm trim) but the board still has the old value — joint angles are off"
+  echo "  Apply the new values first: arm off → arm zero <arm> → arm start"
   exit 1
 }
 
-stop_arm() {  # stop_arm <left|right> — ปิดเฉพาะตัวคุมแขนนั้น (ปล่อยพอร์ต) · Teensy ถือท่าค้างไว้ แขนไม่ตก อีกแขนทำงานต่อ
+stop_arm() {  # stop_arm <left|right> — stop only that arm's controller (frees the port) · Teensy holds the pose, arm won't drop, other arm runs on
   cm_running "$1" || return 0
   for n in "$1_controller_manager" "$1_description_publisher"; do
     docker exec "$C" pkill -INT -f "__node:=$n" 2>/dev/null
@@ -102,13 +102,13 @@ stop_arm() {  # stop_arm <left|right> — ปิดเฉพาะตัวค�
   for n in "$1_controller_manager" "$1_description_publisher"; do
     docker exec "$C" pkill -9 -f "__node:=$n" 2>/dev/null
   done
-  echo "ปิดตัวคุมแขน$1 แล้ว (แขนค้างท่าเดิม)"
+  echo "Stopped the $1 arm controller (arm holds its pose)"
 }
 
-need_port() {  # need_port <พอร์ต> <ชื่อแขน>
+need_port() {  # need_port <port> <arm name>
   if [ -z "$1" ] || [ ! -e "$1" ]; then
-    echo "✗ หาบอร์ด Teensy แขน$2 ไม่เจอ — เสียบ USB + เปิดไฟแขน แล้วดู: arm ports"
-    echo "  (บอร์ดที่ยังไม่ตั้งชื่อ: arm identify · บอร์ดที่ค้างใน calibrate ต้องปิด-เปิดไฟแขนก่อน)"
+    echo "✗ Teensy board for the $2 arm not found — plug in USB + switch arm power on, then check: arm ports"
+    echo "  (unnamed board: arm identify · a board stuck in calibrate needs arm power off-on first)"
     exit 1
   fi
 }
@@ -123,159 +123,159 @@ arm_name() {  # left|1|ซ้าย -> left · right|2|ขวา -> right
 
 need_player() {
   if ! is_running "lib/ar_program/arm_program"; then
-    echo "✗ ตัวเล่นโปรแกรมยังไม่เปิด — เปิดอีกหน้าต่างแล้วสั่ง: arm player"
+    echo "✗ program player not running — open another window and run: arm player"
     exit 1
   fi
 }
 
 show() { if is_running "$1"; then echo "  ✓ $2"; else echo "  ✗ $2"; fi; }
 
-rps_result() {  # อ่าน "<หุ่น>:<ผู้เล่น>:<ผล>" จาก /rps/result แล้วพิมพ์เป็นภาษาไทย
+rps_result() {  # read "<robot>:<player>:<result>" from /rps/result and print it in plain words
   local line robot player result
-  read -r line || { echo "  ? ไม่ได้ผลภายใน 3 นาที — ดูหน้าต่าง arm rps"; return; }
+  read -r line || { echo "  ? no result within 3 minutes — check the arm rps window"; return; }
   IFS=: read -r robot player result <<< "$line"
-  declare -A th=([rock]=ค้อน [paper]=กระดาษ [scissors]=กรรไกร [none]="ไม่เห็นมือ")
+  declare -A th=([rock]=rock [paper]=paper [scissors]=scissors [none]="no hand")
   case "$result" in
-    player_win) result="ผู้เล่นชนะ (หุ่นชูนิ้วโป้ง)" ;;
-    robot_win) result="หุ่นชนะ (หุ่นส่ายนิ้ว)" ;;
-    draw) result="เสมอ (เป่าใหม่ครบแล้ว)" ;;
-    no_player) result="ไม่เห็นมือผู้เล่น — ยื่นมือให้กล้องเห็นตอน ฉุบ" ;;
-    stopped) result="หยุดกลางคัน" ;;
+    player_win) result="player wins (robot gives a thumbs-up)" ;;
+    robot_win) result="robot wins (robot wags its finger)" ;;
+    draw) result="draw (all replays used up)" ;;
+    no_player) result="player's hand not seen — show your hand to the camera on 'shoot'" ;;
+    stopped) result="stopped midway" ;;
   esac
-  echo "  หุ่น: ${th[$robot]:-$robot} · ผู้เล่น: ${th[$player]:-$player} → $result"
+  echo "  robot: ${th[$robot]:-$robot} · player: ${th[$player]:-$player} → $result"
 }
 
 # ---------- arm help ----------
-# บรรทัด "## <หมวด> <ชื่อเรียกอื่น...> | <หัวข้อ>" = หัวหมวด · "   arm ..." = คำสั่ง · "   ! ..." = คำเตือน
+# Lines "## <topic> <other names...> | <heading>" = topic header · "   arm ..." = command · "   ! ..." = warning
 HELP_TOPICS="setup arm teach play log hand tray base lidar mission show rps"
 help_text() {
   cat <<'EOF'
-## setup ตั้งค่า | ตั้งค่าบอร์ดแขน (ครั้งแรก / หลังเปลี่ยนบอร์ด — หาพอร์ตจากชื่อในบอร์ด ย้ายสาย USB ได้)
-   arm ports                         ดูบอร์ด Teensy ทุกตัว: พอร์ต ชื่อแขน ข้อที่ตั้งกลับทิศ
-   arm identify                      ตั้งชื่อบอร์ด: ข้อ 6 หมุนไป-กลับ 10° ทีละบอร์ด ดูว่าแขนไหนขยับ ตอบ l / r
-   arm identify <left|right>         หมุนข้อ 6 ของแขนชื่อนั้น เช็กว่าชื่อตรงกับแขนจริง
-   arm name <พอร์ต> <left|right>      ตั้งชื่อแขนให้บอร์ดตรงๆ (ถ้ารู้พอร์ตอยู่แล้ว)
-   arm dir <left|right> <J1..J6>     ตั้งข้อที่มอเตอร์หมุนกลับด้าน เช่น arm dir right 000010
-   arm jog <left|right> <ข้อ> [องศา]   หมุนข้อเดียว ±5° ไม่ต้อง calibrate — เช็กทิศหลังเปลี่ยนมอเตอร์ (ขาแรก = ทางสวิตช์)
-   arm zero <left|right>             เขียนค่าชดเชยศูนย์ข้อต่อ (ar_dual/config/zero_trims.yaml) ลงบอร์ด
-   arm trim                          ดูค่าชดเชยศูนย์ข้อต่อทั้งสองแขน
-   arm trim <left|right> <ข้อ> [องศา]  แก้ค่าชดเชยเอง: จัดข้อให้ตรงด้วยระดับน้ำ แล้วสั่ง (อ่านมุมเอง / ใส่มุมที่อ่านได้)
-   ! ห้ามถอด/เสียบ USB ของแขนขณะไฟแขนเปิด — ปิดไฟแขนก่อนเสมอ (Pi 5 เคยเสียจากเรื่องนี้)
+## setup ตั้งค่า | Arm board setup (first time / after a board swap — port found by board name, any USB port)
+   arm ports                         List all Teensy boards: port, arm name, reversed joints
+   arm identify                      Name boards: J6 wiggles ±10° per board — answer l / r for the arm that moves
+   arm identify <left|right>         Wiggle J6 of that arm to check the name matches the real arm
+   arm name <port> <left|right>      Set a board's arm name directly (if you already know the port)
+   arm dir <left|right> <J1..J6>     Set which joints' motors are reversed, e.g. arm dir right 000010
+   arm jog <left|right> <joint> [deg]  Jog ±5°, no calibrate — check direction after a motor swap (1st move = to switch)
+   arm zero <left|right>             Write zero trims (ar_dual/config/zero_trims.yaml) to the board
+   arm trim                          Show the joint zero trims of both arms
+   arm trim <left|right> <joint> [deg]  Manual trim: level the joint (spirit level), then run; [deg] = angle you read
+   ! Never unplug/plug arm USB with arm power on — switch it off first (a Pi 5 died this way)
 
-## arm แขน | เปิดใช้งานแขน
-   arm status                        ดูว่าอะไรเปิดอยู่บ้าง
-   arm calibrate <left|right> [ข้อ...]  ทุกข้อทีละขั้น (กด Enter ทีละข้อ ติดมือไว้ได้) · ใส่ข้อ = เฉพาะข้อนั้น เช่น 1
-                                     ต้องทำหลังปิดไฟแขน / ถอด USB / แขนชน / สายพานรูด
-   arm start [left|right]            เปิดระบบแขน (เปิดค้าง) ไม่ใส่ = สองแขน
-   arm player [speed] [nohand]       ตัวเล่นโปรแกรม + ตัวคุมมือ (เปิดค้าง) ค่าเริ่ม 0.19 · nohand = ไม่ต่อมือจริง
-   arm recal <left|right> [ข้อ...]    แขนเดียวรูด: ปิดตัวคุมแขนนั้น -> calibrate -> เปิดใหม่ (อีกแขนทำงานต่อ)
-   arm reconnect <left|right>        เปิดตัวคุมแขนเดียวใหม่ (ไม่ calibrate) — ตัวคุมหลุดไปแขนเดียว
-   arm moveit                        MoveIt + RViz บนจอ Pi — Planning Group: left_arm / right_arm / both_arms
-   arm off                           ปิดทุกอย่างของแขน (รวมเกม)
-   ! ตัดไฟแขน = ข้อ J1 ร่วงลง ประคองแขนก่อนปิดไฟ
+## arm แขน | Starting the arms
+   arm status                        Show what is running
+   arm calibrate <left|right> [joint...]  Step by step, Enter per joint (hand may stay on) · joints given = only those
+                                     Needed after arm power off / USB unplug / arm crash / belt slip
+   arm start [left|right]            Start the arm system (keeps running); none given = both arms
+   arm player [speed] [nohand]       Program player + hand controller (keeps running) default 0.19 · nohand = no hand
+   arm recal <left|right> [joint...]  One arm slipped: stop its controller -> calibrate -> restart (other arm runs on)
+   arm reconnect <left|right>        Restart one arm's controller, no calibrate (one controller dropped out)
+   arm moveit                        MoveIt + RViz on the Pi — Planning Group: left_arm / right_arm / both_arms
+   arm off                           Stop everything arm-related (including the game)
+   ! Cutting arm power = J1 drops — support the arm before switching off
 
-## teach สอน | สอนท่า / สร้างโปรแกรม (หน้าต่างไหนก็ได้)
-   arm teach <left|right> <ท่า>       บันทึกท่าปัจจุบันของแขนนั้น (ชื่อท่าซ้ำกันข้ามแขนได้)
-   arm program <ชื่อ> <ขั้น...>          แต่ละขั้น <แขนซ้าย>/<แขนขวา>[/<มือซ้าย>[/<มือขวา>]] - = ไม่ขยับ, wait=วินาที
-                                     เช่น arm program pick2 act1/act1 act2/- act3/act2 -/act3
-                                     ท่ามือ: rock paper scissors point like windup victory nonono relax
-   arm show <โปรแกรม>                  ดูโปรแกรมเป็นตาราง ขั้น | แขนซ้าย | แขนขวา (ชื่อโชว์ = เปิดโชว์ ดู arm help show)
-   arm list                          ดูท่าทุกแขนและโปรแกรมทั้งหมด
-   arm delete <left|right> <ท่า>      ลบท่า (ต้องไม่มีโปรแกรมไหนใช้อยู่)
-   arm delete-program <ชื่อ>           ลบโปรแกรม (ท่าในโปรแกรมยังอยู่)
-   arm j1-load [left|right]          ภาระน้ำหนักที่ J1 ของทุกท่า (เกิน 100% ของตอน calibrate = เสี่ยงรูด)
-   ! teach บอกภาระ J1 ทุกครั้งที่บันทึก — แขนยื่นห่างแกน J1 มาก สายพาน J1 รูดง่าย
+## teach สอน | Teach poses / build programs (any window)
+   arm teach <left|right> <pose>     Save that arm's current pose (same name may exist on both arms)
+   arm program <name> <steps...>     Each step <L arm>/<R arm>[/<L hand>[/<R hand>]], - = no move, wait=seconds
+                                     e.g. arm program pick2 act1/act1 act2/- act3/act2 -/act3
+                                     Hand gestures: rock paper scissors point like windup victory nonono relax
+   arm show <program>                Table: step | left arm | right arm · show name = start the show (arm help show)
+   arm list                          List the poses of every arm and all programs
+   arm delete <left|right> <pose>    Delete a pose (no program may be using it)
+   arm delete-program <name>         Delete a program (its poses stay)
+   arm j1-load [left|right]          J1 weight load of every pose (over 100% of calibrate-time load = belt slip risk)
+   ! teach shows the J1 load on every save — arm reaching far from the J1 axis = J1 belt slips easily
 
-## play เล่น | เล่นโปรแกรม
-   arm run <โปรแกรม>                 เล่นโปรแกรม รอจนจบแล้วบอกผล (ทุกขั้น แขนที่มีท่าเริ่มและถึงพร้อมกัน)
-   arm goto <left|right> <ท่า>        พาแขนเดียวไปท่าเดียว (แก้ท่า: goto -> ปรับใน MoveIt -> teach ชื่อเดิม)
-   arm stop                          หยุดโปรแกรมกลางคัน (ทุกแขน)
-   arm remote [โปรแกรม] [noguard]    สั่งจากรีโมท (เปิดค้าง): SWB โยกลง = เล่นโปรแกรม (ค่าเริ่ม 1) · SWD โยกลง = หยุด
-   ! ไม่มีการเช็กการชนตอน run / goto (รวมสองแขนชนกันเอง) — โปรแกรมใหม่ลองด้วย speed ต่ำก่อนเสมอ
+## play เล่น | Playing programs
+   arm run <program>                 Play a program, report the result (each step: arms start and arrive together)
+   arm goto <left|right> <pose>      One arm to one pose (to edit: goto -> adjust in MoveIt -> teach the same name)
+   arm stop                          Stop the program midway (all arms)
+   arm remote [program] [noguard]    RC remote (keeps running): SWB down = play program (default 1) · SWD down = stop
+   ! No collision check in run / goto (arms can hit each other too) — try new programs at low speed first
 
-## log บันทึก debug | บันทึกเหตุการณ์ (แขนรูด / ชน) — ไว้หาว่าท่าไหนมีปัญหา
-   arm broke <อาการ> [left|right] [j1..j6] [ข้อความ]
-                                     จดว่าเกิดอะไร + ท่าก่อนหน้า/ท่าที่กำลังไป (เลือกจากรายการ Enter = ล่าสุด)
-                                     อาการ: slipped รูด · hit ชน · stuck ค้าง · dropped ตก · noise เสียง/สั่น · other
-   arm broke list                    ดูเหตุการณ์ที่จดไว้
-   arm broke report                  สรุป: ท่า/ทางไหนเกิดเรื่องบ่อย ภาระ J1 ตอนนั้น ควรแก้ท่าไหน
-   ! ทุกการขยับถูกจดเองตั้งแต่ arm start (motion_log) — ไฟล์ ~/Humanoi/ros2_ws/arm_logs/
-   ! หลังรูด ตัวเลขข้อนั้นในระบบผิดแล้ว (มอเตอร์ไม่มี encoder) — arm recal <แขน> <ข้อ> ก่อนใช้ต่อ
+## log บันทึก debug | Event log (arm slip / crash) — to find which pose causes trouble
+   arm broke <symptom> [left|right] [j1..j6] [note]
+                                     Log what happened + previous/target pose (pick from a list, Enter = latest)
+                                     Symptoms: slipped · hit · stuck · dropped · noise (sound/shaking) · other
+   arm broke list                    List the logged events
+   arm broke report                  Summary: poses/moves that fail often, J1 load at the time, which pose to fix
+   ! Every move is logged from arm start on (motion_log) — files in ~/Humanoi/ros2_ws/arm_logs/
+   ! After a slip that joint's position is wrong (no motor encoders) — arm recal <arm> <joint> first
 
-## hand มือ | มือ AmazingHand
-   arm hand <ท่า> [left|right]        ลองท่ามือตรงๆ (ต้องเปิด arm player อยู่) เช่น arm hand rock
-   arm hand-scan                     เช็กบอร์ดมือ: เซอร์โวตอบไหม baud ไหน ไฟเท่าไหร่ (ไม่ขยับ)
-   arm hand-side [left|right]        มือ/บอร์ดไหนอยู่แขนไหน (hand_boards.yaml) · มือข้างเดียว: ตั้งชุดมือ
-   arm hand-teach [left|right]       จัดท่ามือเอง (1-4 เลือกนิ้ว +/- กำแบ l/r เอียง free ดัดด้วยมือ) save <ชื่อ>
-                                     ชื่อซ้ำท่าในตัว (rock paper scissors ...) = ใช้แทน · ปิด arm player ก่อน
-   arm hand-calibrate [left|right]   ตั้งค่ากลางนิ้วทีละนิ้ว (ปิดเกม/player ก่อน) — ใช้ค่าใหม่ตอนเปิดครั้งถัดไป
-   ! ไฟเซอร์โวมือห้ามเกิน 7.4V — เช็กด้วย arm hand-scan ก่อนสั่งขยับ
+## hand มือ | AmazingHand hands
+   arm hand <gesture> [left|right]   Try a hand gesture (arm player must be running), e.g. arm hand rock
+   arm hand-scan                     Check hand boards: which servos answer, baud, voltage (no movement)
+   arm hand-side [left|right]        Hand/board per arm (hand_boards.yaml) · single hand: set the hand kit
+   arm hand-teach [left|right]       Pose the hand (1-4 finger, +/- close/open, l/r tilt, free = by hand), save <name>
+                                     Same name as a built-in (rock paper ...) = overrides it · close arm player first
+   arm hand-calibrate [left|right]   Set finger middle positions (close game/player first) — applies on next start
+   ! Hand servo power must not exceed 7.4V — check with arm hand-scan before moving anything
 
-## tray กล่อง | หยิบกล่องด้วยกล้อง
-   arm tray [marker_size:=0.12]      กล้อง + หาตำแหน่งกล่อง (ป้าย id 1 บนพื้นกล่อง) ดูภาพ /tray/image/compressed
-   arm tray-teach [left|right]       สอนหยิบ: แตะ 4-6 ครั้งข้อมือมุมเดิม + จับจริง g (เปิด arm start + arm tray ก่อน)
-   arm tray-pick [left|right]        หยิบตามกล้อง (Enter ดูแผน -> y หยิบ · r วางคืน) เปิด start + player + tray ก่อน
+## tray กล่อง | Picking the tray with the camera
+   arm tray [marker_size:=0.12]      Camera + tray locator (marker id 1 on tray floor) · view /tray/image/compressed
+   arm tray-teach [left|right]       Teach pick: 4-6 touches, same wrist angle, + real grasp g (start + tray first)
+   arm tray-pick [left|right]        Pick via camera (Enter = plan -> y pick · r put back), needs start + player + tray
 
-## base ฐาน ล้อ | ฐานล้อ (Mega: relay 8 ตัว + encoder 4 ล้อ — docs/wiring_encoders.md)
-   arm base [noguard]                เปิดฐานล้อ relay_bridge (เปิดค้าง) + กันชน lidar — ต้องเปิด arm lidar ด้วย
-                                     noguard = ไม่กัน ใช้ตอนยกล้อจูน/ทดสอบเท่านั้น
-   arm wheel-check                   หมุนทีละล้อ เช็ก encoder ต่อถูกล้อ/นับถูกทิศ แล้วบันทึก (ยกล้อลอยก่อน)
-   arm wheel-tune [back] [rpm] [3s]  หมุน 4 ล้อ แสดง rpm บอกลูกบิดไหนเพิ่ม/ลด (Ctrl+C หยุด · 3s = หยุดเอง ใช้บนพื้น)
-   arm wheel-tune both [rpm] [3s]    วัดเดินหน้า+ถอย แล้วจูนเดินหน้าตามเป้าแยกล้อ (both 3s = วัดอย่างเดียว ไป-กลับ)
-   arm drive <ทิศ> <ระยะ>             วิ่งตามระยะแล้วหยุด: forward back left right (m) · turn 90 (องศา บวก = ซ้าย)
-                                     ของขวาง = หยุดรอ · ขยับคันโยก / ปลด SWA / Ctrl+C = หยุดทันที
-   ! กันชน: ทิศที่มีของใกล้กว่า 30 cm Mega ไม่ขับ ทั้งรีโมทและ ROS · lidar/Pi ดับ = ห้ามทุกทิศ จนโยก SWA ขึ้น-ลง
-   ! รายละเอียด + ขั้นทดสอบ: docs/BASE_SAFETY.md
+## base ฐาน ล้อ | Wheel base (Mega: 8 relays + 4 wheel encoders — docs/wiring_encoders.md)
+   arm base [noguard]                Start base relay_bridge (keeps running) + lidar guard — needs arm lidar too
+                                     noguard = no guard, only for wheels-up tuning/tests
+   arm wheel-check                   One wheel at a time: check encoder wheel/direction, then save (lift wheels first)
+   arm wheel-tune [back] [rpm] [3s]  Spin 4 wheels, rpm + which knob to turn (Ctrl+C stops · 3s = auto-stop, on floor)
+   arm wheel-tune both [rpm] [3s]    Measure fwd+back, tune fwd per wheel to target (both 3s = measure only, out+back)
+   arm drive <dir> <dist>            Drive a distance and stop: forward back left right (m) · turn 90 (deg, + = left)
+                                     Obstacle = stop and wait · move a stick / SWA off / Ctrl+C = stop at once
+   ! Guard: no driving toward objects < 30 cm (RC or ROS) · lidar/Pi down = all blocked until SWA up-down
+   ! Details + test steps: docs/BASE_SAFETY.md
 
-## lidar แผนที่ map | lidar / แผนที่
-   arm lidar                         เปิด lidar (/scan) เปิดค้าง — กันชนและ arm drive ต้องใช้
-   arm lidar-check                   lidar หันตรงไหม + ซ้าย/ขวาถูกด้าน (วางขวดหน้าหุ่น 1 m) -> บันทึกมุมเบี้ยว
-                                     ตำแหน่ง lidar: humanoi_base/config/lidar_mount.yaml · แก้แล้วเปิด arm lidar ใหม่
-   arm map                           ทำแผนที่ (เปิดค้าง เปิด lidar ให้เอง) ขับด้วยรีโมท ดูใน Foxglove
-   arm map-save <ชื่อ>                 บันทึกแผนที่ -> humanoi_nav/maps/<ชื่อ>.pgm/.yaml
+## lidar แผนที่ map | lidar / maps
+   arm lidar                         Start lidar (/scan), keeps running — needed by the guard and arm drive
+   arm lidar-check                   Check lidar yaw + left/right side (bottle 1 m in front) -> save yaw offset
+                                     Position: humanoi_base/config/lidar_mount.yaml · after editing restart arm lidar
+   arm map                           Build a map (keeps running, starts lidar), drive with RC remote, view in Foxglove
+   arm map-save <name>               Save the map -> humanoi_nav/maps/<name>.pgm/.yaml
 
-## mission ภารกิจ | ภารกิจ (หยิบ -> พับแขน -> รอยืนยัน -> ฐานวิ่ง -> วาง) — humanoi_mission/config/missions.yaml
-   arm mission                       ดูรายชื่อภารกิจ
-   arm mission <ชื่อ>                  เล่น (เปิดค้าง) · เช็กท่า/โปรแกรมก่อนเริ่ม · ฐานวิ่งเฉพาะตอนแขนพับ
-                                     รอยืนยัน = โยก SWB · SWD / Ctrl+C = หยุดฐาน + แขน + จบภารกิจ
+## mission ภารกิจ | Missions (pick -> fold arm -> confirm -> drive -> place) — humanoi_mission/config/missions.yaml
+   arm mission                       List the missions
+   arm mission <name>                Run (keeps running) · checks poses/programs first · base moves only with arm folded
+                                     Confirm = flip SWB · SWD / Ctrl+C = stop base + arm + end the mission
 
-## show โชว์ | โชว์ทีละรอบ หยิบกล่อง A → B (docs/SHOW.md — config/shows.yaml, routes.yaml)
-   arm show                          ดูรายชื่อโชว์ เส้นทาง ระยะจอด
-   arm show check <โชว์>              เช็กท่า เส้นทาง ระยะจอด ระบบที่ต้องเปิด (ไม่ขยับ)
-   arm show <โชว์>                     เปิดโชว์ (เปิดค้าง) รอคนคุมสั่งทีละรอบ — เช่น arm show ab
-                                     SWB / Enter = เริ่มรอบ · ยืนยัน · ทำต่อ  SWD / s = หยุด (อีกครั้ง = จบรอบ)  q = ออก
-   arm show route-record <A_to_B>    สอนเส้นทาง: ขับรีโมททีละขา (ตรง / หมุนอยู่กับที่) Enter = บันทึก u = ลบขา
-                                     ได้ขากลับ B_to_A ให้เอง · จบเส้นทางห่างโต๊ะ 0.45–0.7 m แล้วให้ dock เข้าไปเอง
-   arm show route-set <ชื่อ> "forward 1.2, turn 90"  พิมพ์เส้นทางเอง (m / องศา บวก = ซ้าย)
-   arm show dock-save <B>            จอดหุ่นหน้าโต๊ะตรงที่ใช่ แล้วจดระยะที่ lidar เห็น (เปิด base + lidar)
-   arm show dock-set <B> <m>         ตั้งระยะจอดเอง (m จากขอบหน้าตัวหุ่น)
-   arm show verify [left]            เช็กกล้อง: แขนไปค้างเหนือที่จับกล่อง (ไม่จับ) แล้วกลับ
-   arm show test                     ทดสอบตัวคุมโชว์แบบจำลองทั้งชุด (ไม่ขยับของจริง ~8 นาที)
-   arm up [left] [โชว์]              เปิดทั้งชุดใน tmux: lidar base แขน player กล้อง โชว์ (ค่าเริ่ม left ab)
-                                     none = ยังไม่เปิดโชว์ (ตั้งหน้างาน) · สั่งซ้ำพร้อมชื่อโชว์ = เติมหน้าต่างโชว์
-                                     SSH / เน็ตหลุด โชว์ไม่ตาย คุมรีโมทต่อได้ · ดูจอ: tmux attach -t humanoi
-   arm down                          ปิดชุดที่เปิดด้วย arm up (แขนค้างท่า ไม่ตัดไฟ)
-   ! ก่อนเปิดโชว์: arm start left + arm player + arm tray + arm base + arm lidar · ฐานวิ่งเฉพาะตอนแขนพับ
-   ! งานโชว์ใช้ arm up เสมอ — เปิดในหน้าต่าง SSH ธรรมดา เน็ตหลุด = หน้าต่างตาย คุมต่อไม่ได้
+## show โชว์ | Shows, one round at a time: pick the tray A → B (docs/SHOW.md — config/shows.yaml, routes.yaml)
+   arm show                          List shows, routes, dock distances
+   arm show check <show>             Check poses, routes, dock distances, needed systems (no movement)
+   arm show <show>                   Start a show (keeps running), operator triggers each round — e.g. arm show ab
+                                     SWB/Enter = start · confirm · go on  SWD/s = stop (again = end round)  q = quit
+   arm show route-record <A_to_B>    Record route: RC-drive each leg (straight / spin), Enter = save, u = delete leg
+                                     Makes B_to_A too · end 0.45–0.7 m from the table, then dock drives the rest
+   arm show route-set <name> "forward 1.2, turn 90"  Type a route (m / degrees, + = left)
+   arm show dock-save <B>            Park at the right spot at the table, save the lidar distance (needs base + lidar)
+   arm show dock-set <B> <m>         Set the dock distance by hand (m from the robot's front edge)
+   arm show verify [left]            Camera check: the arm hovers above the tray grasp point (no grasp), then returns
+   arm show test                     Full simulated test of the show controller (nothing real moves, ~8 min)
+   arm up [left] [show]              Start the full set in tmux: lidar base arm player camera show (default left ab)
+                                     none = no show yet (on-site setup) · rerun with a show name = add the show window
+                                     Show survives SSH/network drops, RC still works · view: tmux attach -t humanoi
+   arm down                          Stop the set started by arm up (arms hold pose, power stays on)
+   ! Show needs: arm start left + player + tray + base + lidar · base moves only with the arm folded
+   ! Shows: always use arm up — in a plain SSH window a network drop kills it and you lose control
 
-## rps เกม game | เกมเป่ายิ้งฉุบ (docs/RPS_GAME.md — สอนท่าตั้งก่อน: arm teach left rps_ready)
-   arm rps [camera|random] [nohand]  เปิดเกม (เปิดค้าง แทน arm player) ดูมือผู้เล่นจากกล้อง / สุ่ม
-                                     ปรับระยะง้าง: arm rps camera pump_deg:=4 (ค่าเริ่ม 5°)
-   arm rps play                      เล่นตาแรก: J1 ขึ้นลง 3 ครั้ง → มือออกท่า → แขนไปท่าโชว์ → แพ้ชูโป้ง ชนะส่ายนิ้ว
-                                     ตาต่อไป: ผู้เล่นชูนิ้วชี้ค้างไว้ = เล่นใหม่ (วนได้เรื่อยๆ)
-                                     ท่าโชว์ (ไม่บังคับ): arm teach left victory_pose / arm teach left lose_pose
-   arm rps stop                      หยุดเกมกลางคัน
+## rps เกม game | Rock-paper-scissors game (docs/RPS_GAME.md — teach the ready pose first: arm teach left rps_ready)
+   arm rps [camera|random] [nohand]  Game (keeps running, instead of arm player) — player's hand from camera / random
+                                     Wind-up size: arm rps camera pump_deg:=4 (default 5°)
+   arm rps play                      Round 1: J1 pumps 3× → throw → show pose → robot lost: thumbs-up, won: finger wag
+                                     Next rounds: player holds up an index finger = play again (as often as you like)
+                                     Show poses (optional): arm teach left victory_pose / arm teach left lose_pose
+   arm rps stop                      Stop the game midway
 EOF
 }
 
-show_help() {  # $1 = หมวด (ว่าง = ทั้งหมด) — สีเฉพาะตอนแสดงบนจอ (ส่งต่อ pipe/ไฟล์ = ไม่มีสี)
+show_help() {  # $1 = topic (empty = all) — colors only on a terminal (piped/redirected = no color)
   local H="" G="" Y="" D="" N=""
   if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     H=$'\e[1;36m' G=$'\e[1;32m' Y=$'\e[1;33m' D=$'\e[2m' N=$'\e[0m'
   fi
   if [ -z "${1:-}" ]; then
-    echo "${H}arm${N} — คำสั่งลัดคุมหุ่น Humanoi บน Pi (รันนอก container) · left = แขน 1 (ซ้ายเมื่อมองจากตัวหุ่น), right = แขน 2"
-    echo "${D}ดูทีละหมวด: arm help <หมวด>   ($HELP_TOPICS) · คำสั่งที่ \"เปิดค้าง\" ใช้หน้าต่างละคำสั่ง${N}"
+    echo "${H}arm${N} — Humanoi robot commands on the Pi (outside the container) · left = arm 1 (robot's left), right = arm 2"
+    echo "${D}One topic: arm help <topic>   ($HELP_TOPICS) · \"keeps running\" = one window each${N}"
   fi
   help_text | awk -v topic="${1:-}" -v H="$H" -v G="$G" -v Y="$Y" -v D="$D" -v N="$N" '
     /^## / {
@@ -292,40 +292,40 @@ show_help() {  # $1 = หมวด (ว่าง = ทั้งหมด) — �
     { print }
     END { if (!found) exit 3 }'
   if [ "${PIPESTATUS[1]}" = 3 ]; then
-    echo "✗ ไม่มีหมวด '$1' — มี: $HELP_TOPICS (หรือชื่อไทย เช่น ฐาน แขน มือ)"
+    echo "✗ No topic '$1' — available: $HELP_TOPICS (or a Thai alias such as ฐาน แขน มือ)"
     return 1
   fi
 }
 
 cmd="${1:-help}"
 shift || true
-case "$cmd" in help|-h|--help) ;; *) need_container ;; esac  # help ไม่ต้องมี container
+case "$cmd" in help|-h|--help) ;; *) need_container ;; esac  # help needs no container
 
 case "$cmd" in
   status)
-    echo "สถานะ:"
+    echo "Status:"
     if is_running ros2_control_node; then
-      echo "  (ระบบแขนใช้พอร์ต Teensy อยู่ — ดูบอร์ดได้หลัง arm off ด้วย arm ports)"
+      echo "  (the arm system is using the Teensy ports — see the boards with arm ports after arm off)"
     else
       ros ros2 run ar_dual ar_ports.py --list | sed 's/^/  /'
     fi
-    show "ar_dual.*dual_hardware" "ระบบสองแขน      (arm start)"
-    show "__node:=left_controller_manager" "  ตัวคุมแขนซ้าย   (arm recal/reconnect left)"
-    show "__node:=right_controller_manager" "  ตัวคุมแขนขวา    (arm recal/reconnect right)"
-    show "ar_hardware_interface ar_hardware.launch" "ระบบแขนเดี่ยวแบบเก่า (ควรปิด: arm off)"
-    show "lib/ar_program/motion_log" "  บันทึกการขยับ    (arm broke)"
-    show "lib/ar_program/arm_program" "ตัวเล่นโปรแกรม     (arm player)"
+    show "ar_dual.*dual_hardware" "Dual-arm system    (arm start)"
+    show "__node:=left_controller_manager" "  Left controller  (arm recal/reconnect left)"
+    show "__node:=right_controller_manager" "  Right controller (arm recal/reconnect right)"
+    show "ar_hardware_interface ar_hardware.launch" "Old single-arm system (should be off: arm off)"
+    show "lib/ar_program/motion_log" "  Motion log       (arm broke)"
+    show "lib/ar_program/arm_program" "Program player     (arm player)"
     show move_group "MoveIt + RViz      (arm moveit)"
-    show "lib/humanoi_base/rc_arm_trigger" "สวิตช์รีโมท        (arm remote)"
-    show "lib/humanoi_games/rps_game" "เกมเป่ายิ้งฉุบ      (arm rps)"
-    show "lib/humanoi_games/amazinghand_node" "ตัวคุมมือ           (arm player / arm rps)"
+    show "lib/humanoi_base/rc_arm_trigger" "RC switches        (arm remote)"
+    show "lib/humanoi_games/rps_game" "RPS game           (arm rps)"
+    show "lib/humanoi_games/amazinghand_node" "Hand controller    (arm player / arm rps)"
     show "lib/humanoi_base/relay_bridge" "relay_bridge (Mega)"
-    show "lib/humanoi_mission/show run" "โชว์               (arm show / arm up)"
+    show "lib/humanoi_mission/show run" "Show               (arm show / arm up)"
     command -v tmux >/dev/null && tmux has-session -t humanoi 2>/dev/null \
-      && echo "  ✓ ชุดโชว์ใน tmux 'humanoi' ($(tmux list-windows -t humanoi -F '#W' | tr '\n' ' ')) — tmux attach -t humanoi"
+      && echo "  ✓ show set in tmux 'humanoi' ($(tmux list-windows -t humanoi -F '#W' | tr '\n' ' ')) — tmux attach -t humanoi"
     if is_running ros2_control_node; then
-      echo "ตัวควบคุม:"
-      for a in left right; do  # แยกแขนละตัว (ระบบแบบเก่าใช้ /controller_manager ตัวเดียว)
+      echo "Controllers:"
+      for a in left right; do  # one per arm (the old system used a single /controller_manager)
         cm_running "$a" && ros timeout 10 ros2 control list_controllers -c "/${a}_controller_manager" 2>/dev/null | sed 's/^/  /'
       done
       cm_running left || cm_running right || ros timeout 10 ros2 control list_controllers 2>/dev/null | sed 's/^/  /'
@@ -339,12 +339,12 @@ case "$cmd" in
 
   name)
     arm=$(arm_name "${2:-}")
-    [ $# -ge 2 ] && [ -n "$arm" ] || { echo "ใช้: arm name <พอร์ต จาก arm ports> <left|right>   (ตั้งชื่อแขนเก็บในบอร์ด ทำครั้งเดียว)"; exit 1; }
+    [ $# -ge 2 ] && [ -n "$arm" ] || { echo "Usage: arm name <port from arm ports> <left|right>   (stores the arm name in the board, one-time)"; exit 1; }
     need_no_system
     ros ros2 run ar_dual ar_ports.py --name "$1" "$arm"
     ;;
 
-  identify)  # ตั้งชื่อบอร์ดโดยดูว่าแขนไหนขยับ — แทนการถอดสาย USB (ห้ามถอด/เสียบขณะไฟแขนเปิด)
+  identify)  # name the boards by watching which arm moves — instead of unplugging USB (never unplug/plug with arm power on)
     need_no_system
     if [ $# -ge 1 ]; then
       ros_tty ros2 run ar_dual ar_ports.py --wiggle "$1"
@@ -356,9 +356,9 @@ case "$cmd" in
   dir)
     arm=$(arm_name "${1:-}")
     [ -n "$arm" ] && [ $# -ge 2 ] || { cat <<'EOF'
-ใช้: arm dir <left|right> <6 หลัก J1..J6>   ตั้งข้อที่มอเตอร์หมุนกลับด้าน (1 = กลับ) เก็บในบอร์ด
-  เช่น  arm dir right 000010   = J5 แขนขวากลับทิศ · arm dir right 000000 = ปกติทุกข้อ
-  ใช้เมื่อ calibrate แล้วข้อนั้นหมุนหนีสวิตช์ (ขึ้น FAIL) — ตั้งแล้วต้อง calibrate ข้อนั้นใหม่
+Usage: arm dir <left|right> <6 digits J1..J6>   mark motors that turn reversed (1 = reversed), stored in the board
+  e.g.  arm dir right 000010   = right arm J5 reversed · arm dir right 000000 = all joints normal
+  Use when calibrate makes a joint turn away from its switch (shows FAIL) — then calibrate that joint again
 EOF
       exit 1; }
     need_no_system
@@ -368,12 +368,12 @@ EOF
     ros ros2 run ar_dual ar_ports.py --dir "$port" "$2"
     ;;
 
-  jog)  # หมุนข้อเดียวไป-กลับ ไม่ต้อง calibrate — เช็กทิศมอเตอร์หลังเปลี่ยนมอเตอร์/ไดรเวอร์ (ar_ports.py --jog)
+  jog)  # turn one joint back and forth, no calibrate needed — check motor direction after a motor/driver swap (ar_ports.py --jog)
     arm=$(arm_name "${1:-}")
     [ -n "$arm" ] && [[ "${2:-}" =~ ^[1-6]$ ]] || { cat <<'EOF'
-ใช้: arm jog <left|right> <ข้อ 1-6> [องศา=5] [รอบ=1]   หมุนข้อนั้นไปทางสวิตช์ -> กลับ -> อีกทาง -> กลับ
-  ไม่ต้อง calibrate ก่อน · ขาแรกต้องหมุนเข้าหาสวิตช์ ถ้าหมุนหนี = มอเตอร์กลับทิศ ห้าม calibrate (แก้: arm dir)
-  เช่น  arm jog right 1   = J1 แขนขวา ±5° (หลังเปลี่ยนมอเตอร์ J1)
+Usage: arm jog <left|right> <joint 1-6> [deg=5] [rounds=1]   to the switch -> back -> other way -> back
+  No calibrate needed · 1st move must go toward the switch; away = motor reversed, do NOT calibrate (fix: arm dir)
+  e.g.  arm jog right 1   = right arm J1 ±5° (after a J1 motor swap)
 EOF
       exit 1; }
     need_no_system
@@ -383,9 +383,9 @@ EOF
     ros_tty ros2 run ar_dual ar_ports.py --jog "$port" "$2" "${3:-5}" "${4:-1}"
     ;;
 
-  zero)  # เขียนค่าชดเชยศูนย์ข้อต่อ (ar_dual/config/zero_trims.yaml) ลงบอร์ด — เฟิร์มแวร์ AR4_ROS2_seq v3
+  zero)  # write the joint zero trims (ar_dual/config/zero_trims.yaml) to the board — firmware AR4_ROS2_seq v3
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm zero <left|right>   เขียนค่าชดเชยศูนย์จาก ar_dual/config/zero_trims.yaml ลงบอร์ด"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm zero <left|right>   write the zero trims from ar_dual/config/zero_trims.yaml to the board"; exit 1; }
     need_no_system
     resolve_ports
     port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
@@ -393,22 +393,22 @@ EOF
     ros ros2 run ar_dual ar_zero.py "$port" "$arm" --apply && trim_ok "$arm"
     ;;
 
-  trim)  # ค่าชดเชยศูนย์ข้อต่อ: ดู / แก้เองจากมุมที่วัดได้ — ar_dual/scripts/ar_trim.py
+  trim)  # joint zero trims: view / set by hand from a measured angle — ar_dual/scripts/ar_trim.py
     arm=""
     if [ $# -ge 1 ]; then
       arm=$(arm_name "$1")
       if [ -z "$arm" ] || { [ $# -ge 2 ] && ! [[ "$2" =~ ^[1-6]$ ]]; } || [ $# -gt 3 ]; then
         cat <<'EOF'
-ใช้: arm trim                          ดูค่าชดเชยศูนย์ข้อต่อทั้งสองแขน
-     arm trim <left|right> <ข้อ>          ข้อนั้นตรงจริงอยู่ตอนนี้ (จัดด้วยระดับน้ำใน MoveIt) — อ่านมุมเอง แล้วแก้ค่าชดเชย
-     arm trim <left|right> <ข้อ> <องศา>    พิมพ์มุมที่ระบบแสดงตอนข้อนั้นตรงจริงเอง เช่น arm trim right 5 3.2
-     arm trim <left|right> <ข้อ> =<ค่า>    ตั้งค่าชดเชยข้อนั้นตรงๆ เช่น arm trim right 5 =-17
+Usage: arm trim                             show the joint zero trims of both arms
+     arm trim <left|right> <joint>          joint truly level now (spirit level, via MoveIt) — reads the angle, fixes the trim
+     arm trim <left|right> <joint> <deg>    type the angle shown while the joint is truly level, e.g. arm trim right 5 3.2
+     arm trim <left|right> <joint> =<val>   set that joint's trim directly, e.g. arm trim right 5 =-17
 EOF
         exit 1
       fi
       shift
     fi
-    mark=/tmp/humanoi_trim_changed   # ar_trim.py เขียนไฟล์นี้เมื่อแก้ค่าจริง (ดู / ยกเลิก = ไม่มี)
+    mark=/tmp/humanoi_trim_changed   # ar_trim.py writes this file when it actually changes a value (view / cancel = no file)
     ros rm -f "$mark"
     tty=-i; [ -t 0 ] && tty=-it
     docker exec $tty -e AR_TRIM_MARK="$mark" "$C" /entrypoint.sh ros2 run ar_dual ar_trim.py ${arm:+"$arm"} "$@" || exit $?
@@ -416,30 +416,30 @@ EOF
     ros rm -f "$mark"
     if is_running ros2_control_node; then
       ros touch "$TRIM_FLAG$arm"
-      echo "ค่าใหม่ยังไม่อยู่ในบอร์ด — ระบบแขนที่เปิดอยู่ยังใช้ค่าเดิม (teach / goto / run ถูกกันไว้จนกว่าจะทำ):"
-      echo "  arm off  →  arm zero $arm  →  arm start   (แล้วเปิด arm moveit ใหม่ — ลิมิตใน MoveIt เลื่อนตามค่าใหม่)"
+      echo "New values aren't in the board yet (the running system uses the old ones) — teach / goto / run blocked until:"
+      echo "  arm off  →  arm zero $arm  →  arm start   (then restart arm moveit — the MoveIt limits shift with the new values)"
     else
       resolve_ports
       port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
       if [ -z "$port" ]; then
         ros touch "$TRIM_FLAG$arm"
-        echo "หาบอร์ดแขน $arm ไม่เจอ (ไฟแขนปิด?) — เปิดไฟแขนแล้ว: arm zero $arm"; exit 1
+        echo "Board for arm $arm not found (arm power off?) — switch arm power on, then: arm zero $arm"; exit 1
       fi
       ros ros2 run ar_dual ar_zero.py "$port" "$arm" --apply && trim_ok "$arm" \
-        && echo "เขียนลงบอร์ดแล้ว — เปิดระบบ: arm start (ไม่ต้อง calibrate ใหม่)"
+        && echo "Written to the board — start the system: arm start (no need to calibrate again)"
     fi
     ;;
 
   calibrate)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm calibrate <left|right> [all | ข้อ เช่น 1 | ลำดับเอง เช่น 2 6 5 4 3 1]   (ทีละแขน)"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm calibrate <left|right> [all | joint, e.g. 1 | own order, e.g. 2 6 5 4 3 1]   (one arm at a time)"; exit 1; }
     shift
-    th=ซ้าย; [ "$arm" = right ] && th=ขวา
+    th=left; [ "$arm" = right ] && th=right
     if is_running ros2_control_node; then
-      # อีกแขนทำงานต่อได้ แต่ตัวคุมของแขนนี้ต้องปิด และห้ามถามชื่อทุกบอร์ด -> ใช้พอร์ตที่ arm start จำไว้
-      # (ar_calibrate เช็กชื่อบอร์ดที่พอร์ตนั้นก่อนขยับ)
+      # the other arm can keep working, but this arm's controller must be off, and never query names on all boards -> use the port saved by arm start
+      # (ar_calibrate checks the board name on that port before moving)
       if cm_running "$arm" || ! { cm_running left || cm_running right; }; then
-        echo "✗ ตัวคุมแขน$th เปิดอยู่ — คาลิเบรตแขนเดียวโดยอีกแขนทำงานต่อ: arm recal $arm · หรือปิดทั้งหมด: arm off"
+        echo "✗ $th arm controller running — to calibrate while the other arm works: arm recal $arm · or stop all: arm off"
         exit 1
       fi
       port=$(cached_port "$arm")
@@ -448,22 +448,22 @@ EOF
       port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
     fi
     order=("$@")
-    if [ ${#order[@]} -eq 0 ] || [ "${order[*]}" = all ]; then  # ทุกข้อ = ลำดับที่เช็กแล้วว่ามือไม่ชน
+    if [ ${#order[@]} -eq 0 ] || [ "${order[*]}" = all ]; then  # all joints = the order checked so the hand doesn't collide
       default=$LEFT_CAL_ORDER; [ "$arm" = right ] && default=$RIGHT_CAL_ORDER
       read -r -a order <<< "$default"
     fi
     need_port "$port" "$th"
     cat <<EOF
-=== CALIBRATE แขน$th — ลำดับ: ${order[*]} (ทีละขั้น หยุดรอ Enter ก่อนทุกขั้น) ===
- • แต่ละข้อวิ่งไปชนสวิตช์ ถอยออก แล้วไปท่าหลัง calibrate (ar_dual/config/zero_trims.yaml) ทันที
-   ก่อนข้อถัดไปหมุน — ข้อมือตรงก่อนหมุนข้อ 4 มือจึงไม่กวาดเข้าหาตัวแขน · ข้อที่ไม่ได้ทำไม่ขยับ
- • ดูให้แน่ใจว่าแขนที่ขยับคือแขน$th (ครั้งแรกหลังย้ายสาย) — ไม่ใช่ หรือมือจะชน ให้ปิดไฟแขนทันที
- • รอบแขนต้องโล่ง สาย USB หย่อนพ้นรัศมีแขน (J1 หมุนไปถึง −170°) อีกแขนต้องไม่อยู่ในทาง
- • Ctrl+C ตอนรอ Enter = หยุดก่อนขั้นนั้น · ระหว่างข้อกำลังหมุน Ctrl+C หยุดแขนไม่ได้ ต้องปิดไฟแขน
- • ถ้า USB หลุดกลางทางไม่เป็นไร — แขนทำต่อเอง โปรแกรมจะรอจนเสร็จ
+=== CALIBRATE $th arm — order: ${order[*]} (step by step, waits for Enter before every step) ===
+ • Each joint hits its switch, backs off, then goes right to the after-calibration pose (ar_dual/config/zero_trims.yaml)
+   before the next joint turns — wrist straight before J4 turns, so the hand won't sweep in · other joints don't move
+ • Make sure the $th arm is the one moving (1st time after re-cabling) — if not, or the hand will hit: cut arm power
+ • Clear the area around the arm, USB slack out of reach (J1 swings to −170°), other arm out of the way
+ • Ctrl+C at an Enter prompt = stop before that step · while a joint turns Ctrl+C can't stop it — cut arm power
+ • If USB drops midway it's fine — the arm carries on by itself, the program waits until it's done
 EOF
     ros_tty ros2 run ar_dual ar_calibrate.py "$port" --arm "$arm" --step "${order[@]}" \
-      && echo "เสร็จแล้ว — calibrate ข้ออื่น/อีกแขน หรือเปิดระบบ: arm start"
+      && echo "Done — calibrate other joints/the other arm, or start the system: arm start"
     ;;
 
   start)
@@ -473,193 +473,193 @@ EOF
       "") ;;
       left|l|1|ซ้าย) right_hw=mock ;;
       right|r|2|ขวา) left_hw=mock ;;
-      *) echo "ใช้: arm start [left|right]   (ไม่ใส่ = สองแขน, left/right = แขนเดียว อีกแขนเป็นแบบจำลอง)"; exit 1 ;;
+      *) echo "Usage: arm start [left|right]   (none = both arms, left/right = one arm, the other is simulated)"; exit 1 ;;
     esac
     resolve_ports
-    [ "$left_hw" = real ] && need_port "$LEFT_TEENSY" ซ้าย
-    [ "$right_hw" = real ] && need_port "$RIGHT_TEENSY" ขวา
-    # ค่าชดเชยศูนย์ในบอร์ดต้องตรงกับไฟล์ ไม่งั้นท่าที่สอนไว้จะไปผิดที่ (เช่นแฟลชบอร์ดใหม่แล้วลืม arm zero)
+    [ "$left_hw" = real ] && need_port "$LEFT_TEENSY" left
+    [ "$right_hw" = real ] && need_port "$RIGHT_TEENSY" right
+    # the zero trims in the board must match the file, or taught poses go to the wrong place (e.g. a reflashed board and a forgotten arm zero)
     [ "$left_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$LEFT_TEENSY" left || exit 1; trim_ok left; }
     [ "$right_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$RIGHT_TEENSY" right || exit 1; trim_ok right; }
-    save_ports  # ไว้ให้ arm recal / reconnect ใช้ตอนอีกแขนทำงานอยู่
-    echo "เปิดระบบแขน (ซ้าย=$left_hw ${LEFT_TEENSY:+@ $LEFT_TEENSY} · ขวา=$right_hw ${RIGHT_TEENSY:+@ $RIGHT_TEENSY})"
-    echo "ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C · แขนต้อง calibrate แล้ว ไม่งั้นตำแหน่งที่ระบบเห็นจะผิด"
-    echo "แขนเดียวรูด/หลุด: arm recal <แขน> (คาลิเบรตใหม่) หรือ arm reconnect <แขน> — อีกแขนทำงานต่อ"
-    echo "เกิดเรื่อง (รูด/ชน) พิมพ์ arm broke slipped ทันที — จดท่าก่อนหน้า/ท่าที่ไปไว้วิเคราะห์"
+    save_ports  # for arm recal / reconnect while the other arm is running
+    echo "Starting arm system (left=$left_hw ${LEFT_TEENSY:+@ $LEFT_TEENSY} · right=$right_hw ${RIGHT_TEENSY:+@ $RIGHT_TEENSY})"
+    echo "Keep this window open, Ctrl+C stops · arms must be calibrated, or the system sees wrong positions"
+    echo "One arm slipped/dropped: arm recal <arm> (recalibrate) or arm reconnect <arm> — the other arm keeps working"
+    echo "Slip/crash? type arm broke slipped right away — logs the previous/target pose for analysis"
     ros_tty ros2 launch ar_dual dual_hardware.launch.py left_port:="${LEFT_TEENSY:-none}" \
       right_port:="${RIGHT_TEENSY:-none}" left_hw:=$left_hw right_hw:=$right_hw
     ;;
 
-  recal|reconnect)  # แขนเดียว: ปิดตัวคุมแขนนั้น -> (recal = คาลิเบรต) -> เปิดตัวคุมแขนนั้นใหม่ในหน้าต่างนี้ · อีกแขนทำงานต่อ
+  recal|reconnect)  # one arm: stop that arm's controller -> (recal = calibrate) -> restart that arm's controller in this window · the other arm keeps working
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "ใช้: arm $cmd <left|right>$([ "$cmd" = recal ] && echo ' [all | ข้อ เช่น 1]')"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm $cmd <left|right>$([ "$cmd" = recal ] && echo ' [all | joint, e.g. 1]')"; exit 1; }
     shift
-    th=ซ้าย; [ "$arm" = right ] && th=ขวา
+    th=left; [ "$arm" = right ] && th=right
     if ! is_running "lib/joint_state_publisher/joint_state_publisher"; then
-      echo "✗ ระบบแขนยังไม่เปิด (หรือเปิดแบบเก่าที่แยกแขนไม่ได้) — arm off แล้ว arm start"; exit 1
+      echo "✗ arm system not running (or the old style that can't split the arms) — arm off, then arm start"; exit 1
     fi
     port=$(cached_port "$arm")
     need_port "$port" "$th"
     if is_running "lib/ar_program/arm_program"; then
-      echo "หมายเหตุ: ตัวเล่นโปรแกรมเปิดอยู่ — โปรแกรมที่สั่งแขน$th จะล้มจนกว่าแขนจะกลับมา (แขนอื่นใช้ได้ปกติ)"
+      echo "Note: program player running — programs using the $th arm fail until it's back (the other arm works normally)"
     fi
     stop_arm "$arm"
-    trap 'echo; echo "✗ ยกเลิก — ตัวคุมแขน$th ยังปิดอยู่ เปิดกลับ: arm reconnect $arm"; exit 130' INT
+    trap 'echo; echo "✗ Cancelled — the $th arm controller is still off, restart it: arm reconnect $arm"; exit 130' INT
     if [ "$cmd" = recal ]; then
-      bash "$0" calibrate "$arm" "$@" || { echo "✗ คาลิเบรตไม่สำเร็จ — ตัวคุมแขน$th ยังปิดอยู่ (เปิด: arm reconnect $arm)"; exit 1; }
+      bash "$0" calibrate "$arm" "$@" || { echo "✗ Calibration failed — the $th arm controller is still off (start: arm reconnect $arm)"; exit 1; }
     fi
     trap - INT
-    ros ros2 run ar_dual ar_zero.py "$port" "$arm" || exit 1  # เช็กชื่อบอร์ด + ค่าชดเชยก่อนเปิด
+    ros ros2 run ar_dual ar_zero.py "$port" "$arm" || exit 1  # check the board name + trims before starting
     trim_ok "$arm"
-    echo "เปิดตัวคุมแขน$th @ $port — ปล่อยหน้าต่างนี้เปิดไว้ · Ctrl+C = ปิดเฉพาะแขน$th"
+    echo "Starting the $th arm controller @ $port — keep this window open · Ctrl+C = stop only the $th arm"
     ros_tty ros2 launch ar_dual arm_hardware.launch.py arm:="$arm" hw:=real port:="$port"
     ;;
 
   player)
     if is_running "lib/ar_program/arm_program"; then
-      echo "✗ ตัวเล่นโปรแกรมเปิดอยู่แล้ว"; exit 1
+      echo "✗ program player already running"; exit 1
     fi
     if is_running "lib/humanoi_games/rps_game"; then
-      echo "✗ เกมเปิดอยู่ (สั่งแขนเดียวกัน + ใช้พอร์ตมือ) — ปิดหน้าต่าง arm rps ก่อน"; exit 1
+      echo "✗ game is running (drives the same arm + uses the hand port) — close the arm rps window first"; exit 1
     fi
     speed=0.19; hand=true
     for a in "$@"; do case "$a" in nohand) hand=false ;; *) speed=$a ;; esac; done
     if [ "$hand" = true ] && { is_running "lib/humanoi_games/hand_calibrate" || is_running "lib/humanoi_games/hand_teach"; }; then
-      echo "✗ arm hand-calibrate / hand-teach เปิดอยู่ (ใช้พอร์ตมือ) — ปิดก่อน หรือ arm player $speed nohand"; exit 1
+      echo "✗ arm hand-calibrate / hand-teach is running (uses the hand port) — close it first, or arm player $speed nohand"; exit 1
     fi
-    echo "เปิดตัวเล่นโปรแกรม speed=$speed rad/s + ตัวคุมมือ (มือจริง: $hand) — ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C"
+    echo "Starting program player speed=$speed rad/s + hand controller (real hand: $hand) — keep this window open, Ctrl+C stops"
     ros_tty ros2 launch humanoi_games player.launch.py speed:="$speed" hand:="$hand"
     ;;
 
-  hand)  # ลองท่ามือตรงๆ — ต้องมีตัวคุมมือเปิดอยู่ (arm player หรือ arm rps)
-    names=$(ros ros2 run ar_program teach --hand-names 2>/dev/null | tr '\n' ' ')  # ท่าในตัว + ท่าที่สอนเอง
+  hand)  # try a hand gesture directly — needs a hand controller running (arm player or arm rps)
+    names=$(ros ros2 run ar_program teach --hand-names 2>/dev/null | tr '\n' ' ')  # built-in gestures + taught ones
     g="${1:-}"; arm=$(arm_name "${2:-left}")
     if [ -z "$g" ] || [[ " $names " != *" $g "* ]] || [ -z "$arm" ]; then
-      echo "ใช้: arm hand <ท่า> [left|right]   ท่า: $names"; exit 1
+      echo "Usage: arm hand <gesture> [left|right]   gestures: $names"; exit 1
     fi
-    topic=/hand/gesture; th=ซ้าย
-    [ "$arm" = right ] && topic=/right_hand/gesture && th=ขวา
-    # มีตัวคุมมือฟังอยู่ไหม (มือบนแขนขวายังไม่มี — หัวข้อนี้เผื่อมือที่สอง)
+    topic=/hand/gesture; th=left
+    [ "$arm" = right ] && topic=/right_hand/gesture && th=right
+    # is a hand controller listening? (no hand on the right arm yet — this topic is for a second hand)
     if ! ros ros2 topic info "$topic" 2>/dev/null | grep -q "Subscription count: [1-9]"; then
-      echo "✗ ไม่มีตัวคุมมือบนแขน$th ($topic) — เปิด arm player ก่อน"; exit 1
+      echo "✗ no hand controller on the $th arm ($topic) — start arm player first"; exit 1
     fi
     ros timeout 10 ros2 topic pub --once -w 1 "$topic" std_msgs/msg/String "{data: $g}" >/dev/null 2>&1 \
-      && echo "มือ$th -> $g" || echo "✗ ส่งไม่ถึงตัวคุมมือ ($topic)"
+      && echo "$th hand -> $g" || echo "✗ couldn't reach the hand controller ($topic)"
     ;;
 
   moveit)
     if ! is_running ros2_control_node; then
-      echo "✗ เปิดระบบแขนก่อน (arm start)"; exit 1
+      echo "✗ start the arm system first (arm start)"; exit 1
     fi
     exec bash "$HOME/Humanoi/scripts/arm_moveit.sh"
     ;;
 
   remote)
-    # SWB โยกลง = เล่นโปรแกรม, SWD โยกลง = หยุดแขน (ดู humanoi_base/rc_arm_trigger.py)
+    # SWB down = play program, SWD down = stop arm (see humanoi_base/rc_arm_trigger.py)
     prog=1; noguard=""
     for a in "$@"; do if [ "$a" = noguard ]; then noguard=noguard; else prog="$a"; fi; done
     if is_running "lib/humanoi_base/rc_arm_trigger"; then
-      echo "✗ ตัวรับสวิตช์รีโมทเปิดอยู่แล้ว"; exit 1
+      echo "✗ RC switch listener already running"; exit 1
     fi
     if ! is_running "lib/ar_program/arm_program"; then
-      echo "! ตัวเล่นโปรแกรมยังไม่เปิด — โยกสวิตช์แล้วจะเห็นผลบนจอ แต่แขนยังไม่ขยับ (เปิดด้วย arm player)"
+      echo "! program player not running — switches show on screen but the arm won't move (start: arm player)"
     fi
-    echo "SWB โยกลง = เล่นโปรแกรม '$prog' · SWD โยกลง = หยุดแขน · ปิดด้วย Ctrl+C"
+    echo "SWB down = play program '$prog' · SWD down = stop arm · stop with Ctrl+C"
     if is_running "lib/humanoi_base/relay_bridge"; then
       ros_tty ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:="$prog"
     else
-      [ -e "$MEGA" ] || { echo "✗ ไม่เจอ Mega ($MEGA) — เสียบ USB ของ Mega เข้า Pi"; exit 1; }
+      [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — plug the Mega's USB into the Pi"; exit 1; }
       guard_note "$noguard"
       gp=""; [ -n "$noguard" ] && gp="-p guard.enabled:=false"
-      # เปิด relay_bridge (คุยกับ Mega) คู่กันไปด้วย Ctrl+C ปิดทั้งคู่
+      # also start relay_bridge (talks to the Mega) alongside; Ctrl+C stops both
       ros_tty bash -c "ros2 run humanoi_base relay_bridge --ros-args --params-file $BASE_PARAMS -p port:=$MEGA $gp & \
         ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:=$prog; kill %1 2>/dev/null"
     fi
     ;;
 
-  base)  # ฐานล้อ: relay_bridge คุย Mega (relay 8 ตัว + encoder 4 ล้อ) — /cmd_vel -> ล้อ, /wheel_states, /wheel_odom
+  base)  # base: relay_bridge talks to the Mega (8 relays + 4 wheel encoders) — /cmd_vel -> wheels, /wheel_states, /wheel_odom
     if is_running "lib/humanoi_base/relay_bridge"; then
-      echo "✗ relay_bridge เปิดอยู่แล้ว (arm base หรือ arm remote) — ใช้ตัวนั้นได้เลย"; exit 1
+      echo "✗ relay_bridge already running (arm base or arm remote) — just use that one"; exit 1
     fi
-    [ -e "$MEGA" ] || { echo "✗ ไม่เจอ Mega ($MEGA) — เสียบ USB ของ Mega เข้า Pi"; exit 1; }
+    [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — plug the Mega's USB into the Pi"; exit 1; }
     guard_args=(); [ "${1:-}" = noguard ] && guard_args=(-p guard.enabled:=false)
-    echo "เปิดฐานล้อ (relay_bridge) — ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C"
-    echo "ROS ขับล้อได้เมื่อรีโมทเปิด + SWA ลง + ปล่อยคันโยก · ขยับคันโยก = รีโมทแย่งคุมทันที"
+    echo "Starting the base (relay_bridge) — keep this window open, Ctrl+C stops"
+    echo "ROS drives the wheels when the RC remote is on + SWA down + sticks centered · touching a stick = RC takes over"
     guard_note "${1:-}"
     ros_tty ros2 run humanoi_base relay_bridge --ros-args --params-file "$BASE_PARAMS" -p port:="$MEGA" "${guard_args[@]}"
     ;;
 
-  lidar)  # lidar STL-19P (/scan) + TF base_footprint -> laser_link (โมเดลแขนไม่มีฐาน จึงส่ง TF เอง)
-    if is_running "ldlidar"; then echo "✗ lidar เปิดอยู่แล้ว (arm lidar / arm map)"; exit 1; fi
+  lidar)  # lidar STL-19P (/scan) + TF base_footprint -> laser_link (the arm model has no base, so we publish the TF ourselves)
+    if is_running "ldlidar"; then echo "✗ lidar already running (arm lidar / arm map)"; exit 1; fi
     port=$(ros sh -c 'ls /dev/serial/by-id/ 2>/dev/null | grep -i cp210 | head -1')
-    [ -n "$port" ] || { echo "✗ ไม่เจอ lidar (ชิป CP2102) — เสียบ USB ของ lidar"; exit 1; }
-    echo "เปิด lidar @ /dev/serial/by-id/$port — ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C"
+    [ -n "$port" ] || { echo "✗ lidar not found (CP2102 chip) — plug in the lidar's USB"; exit 1; }
+    echo "Starting lidar @ /dev/serial/by-id/$port — keep this window open, Ctrl+C stops"
     ros_tty ros2 launch humanoi_description lidar.launch.py standalone:=true port:="/dev/serial/by-id/$port"
     ;;
 
-  lidar-check)  # lidar หันตรงไหม + ซ้าย/ขวาถูกด้านไหม -> มุมเบี้ยวลง humanoi_base/config/lidar_mount.yaml
-    is_running "ldlidar" || { echo "✗ เปิด lidar ก่อน: arm lidar (อีกหน้าต่าง)"; exit 1; }
+  lidar-check)  # is the lidar straight + left/right on the correct side -> yaw offset to humanoi_base/config/lidar_mount.yaml
+    is_running "ldlidar" || { echo "✗ start the lidar first: arm lidar (another window)"; exit 1; }
     ros_tty ros2 run humanoi_base lidar_check
     ros chown 1000:1000 /humanoi_ws/src/humanoi_base/config/lidar_mount.yaml 2>/dev/null || true
     ;;
 
-  map)  # ทำแผนที่: lidar -> scan_mask -> rf2o (เดาการเคลื่อนที่จาก lidar ไม่ต้องมี encoder) + slam_toolbox
-    if is_running "ldlidar"; then echo "✗ lidar เปิดอยู่แล้ว (arm lidar / arm map) — ปิดหน้าต่างนั้นก่อน"; exit 1; fi
+  map)  # mapping: lidar -> scan_mask -> rf2o (motion estimated from the lidar, no encoders needed) + slam_toolbox
+    if is_running "ldlidar"; then echo "✗ lidar already running (arm lidar / arm map) — close that window first"; exit 1; fi
     port=$(ros sh -c 'ls /dev/serial/by-id/ 2>/dev/null | grep -i cp210 | head -1')
-    [ -n "$port" ] || { echo "✗ ไม่เจอ lidar (ชิป CP2102) — เสียบ USB ของ lidar เข้า Pi"; exit 1; }
+    [ -n "$port" ] || { echo "✗ lidar not found (CP2102 chip) — plug the lidar's USB into the Pi"; exit 1; }
     fox=true; is_running "foxglove_bridge" && fox=false
     cat <<EOF
-ทำแผนที่ — ขับหุ่นช้าๆ ด้วยรีโมทให้ทั่วพื้นที่ (ปล่อยหน้าต่างนี้เปิดไว้)
- • ดูแผนที่ระหว่างทำ: Foxglove บน PC -> ws://$(hostname -I | cut -d' ' -f1):8765 · 3D panel, Display frame = map, เปิด /map /scan
- • วิ่งตรงเป็นช่วงๆ หมุนทีละน้อย (หมุนเร็ว = หลุด) · เลียบผนัง · วนกลับจุดเริ่มให้แผนที่ปิดวง
- • ทำตอนคนน้อย (คนเดินผ่าน = จุดเปื้อน) · เสร็จแล้วอีกหน้าต่าง: arm map-save <ชื่อ> แล้วค่อย Ctrl+C ที่นี่
+Mapping — drive the robot slowly with the RC remote over the whole area (keep this window open)
+ • Live view: Foxglove on the PC -> ws://$(hostname -I | cut -d' ' -f1):8765 · 3D panel, Display frame = map, enable /map /scan
+ • Straight runs, small turns (fast turns = lost) · follow walls · end at the start to close the loop
+ • Map with few people around (passers-by = smudges) · done: arm map-save <name> in another window, then Ctrl+C here
 EOF
     ros_tty ros2 launch humanoi_nav real_slam.launch.py lidar_port:="/dev/serial/by-id/$port" foxglove:=$fox
     ;;
 
   map-save)
-    [ $# -eq 1 ] && [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "ใช้: arm map-save <ชื่อ เช่น office>   (a-z 0-9 _ -)"; exit 1; }
-    is_running "slam_toolbox" || { echo "✗ ยังไม่ได้ทำแผนที่ — arm map ก่อน"; exit 1; }
+    [ $# -eq 1 ] && [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Usage: arm map-save <name, e.g. office>   (a-z 0-9 _ -)"; exit 1; }
+    is_running "slam_toolbox" || { echo "✗ no map in progress — run arm map first"; exit 1; }
     out=/humanoi_ws/src/humanoi_nav/maps/$1
     ros ros2 run nav2_map_server map_saver_cli -f "$out" --ros-args -p save_map_timeout:=10.0 \
-      && echo "✓ บันทึกแล้ว: ~/Humanoi/ros2_ws/src/humanoi_nav/maps/$1.pgm + $1.yaml"
+      && echo "✓ Saved: ~/Humanoi/ros2_ws/src/humanoi_nav/maps/$1.pgm + $1.yaml"
     ;;
 
-  drive)  # ฐานวิ่งตามระยะ / หมุนตามมุม แล้วหยุด (encoder วัดระยะ + lidar กันชน) — humanoi_base/base_move.py
-    [ $# -eq 2 ] || { echo "ใช้: arm drive <forward|back|left|right> <m>  หรือ  arm drive turn <องศา, บวก = ซ้าย>"; exit 1; }
+  drive)  # the base drives a distance / turns an angle, then stops (encoders measure distance + lidar guard) — humanoi_base/base_move.py
+    [ $# -eq 2 ] || { echo "Usage: arm drive <forward|back|left|right> <m>  or  arm drive turn <degrees, positive = left>"; exit 1; }
     if ! is_running "lib/humanoi_base/relay_bridge"; then
-      echo "✗ เปิดฐานล้อก่อน: arm base (อีกหน้าต่าง)"; exit 1
+      echo "✗ start the base first: arm base (another window)"; exit 1
     fi
     ros_tty ros2 run humanoi_base base_move "$1" "$2"
     ;;
 
-  mission)  # ลำดับงาน หยิบ -> พับแขน -> รอยืนยัน (SWB) -> ฐานวิ่ง -> วาง — humanoi_mission (config/missions.yaml)
+  mission)  # task sequence: pick -> fold arm -> wait for confirm (SWB) -> base drives -> place — humanoi_mission (config/missions.yaml)
     if is_running "lib/humanoi_base/rc_arm_trigger"; then
-      echo "✗ arm remote เปิดอยู่ (SWB จะสั่งโปรแกรมซ้อน) — ปิดหน้าต่างนั้นก่อน"; exit 1
+      echo "✗ arm remote is running (SWB would trigger a second program) — close that window first"; exit 1
     fi
     ros_tty ros2 run humanoi_mission mission "$@"
     ;;
 
-  wheel-check|wheel-tune)  # เช็ก encoder ทีละล้อ / จูนลูกบิดความเร็ว 4 ล้อ — humanoi_base/wheel_tune.py
+  wheel-check|wheel-tune)  # check the encoders wheel by wheel / tune the speed knobs of all 4 wheels — humanoi_base/wheel_tune.py
     if ! is_running "lib/humanoi_base/relay_bridge"; then
-      echo "✗ เปิดฐานล้อก่อน: arm base (อีกหน้าต่าง)"; exit 1
+      echo "✗ start the base first: arm base (another window)"; exit 1
     fi
     if ! is_running "guard.enabled:=false" && ! is_running "ldlidar"; then
-      echo "✗ กันชน lidar เปิดอยู่แต่ไม่มี lidar — Mega ห้ามล้อทุกทิศ"
-      echo "  ยกล้อลอย: ปิด arm base แล้วเปิด arm base noguard · บนพื้น: เปิด arm lidar อีกหน้าต่าง"; exit 1
+      echo "✗ lidar guard is on but there's no lidar — the Mega blocks the wheels in every direction"
+      echo "  Wheels lifted: restart as arm base noguard · on the floor: run arm lidar in another window"; exit 1
     fi
     if [ "$cmd" = wheel-check ]; then
       ros_tty ros2 run humanoi_base wheel_tune check
-      ros chown 1000:1000 /humanoi_ws/src/humanoi_base/config/base.yaml 2>/dev/null || true  # บันทึกจาก container = root
+      ros chown 1000:1000 /humanoi_ws/src/humanoi_base/config/base.yaml 2>/dev/null || true  # saved from the container = owned by root
     else
       extra=()
       for a in "$@"; do
         case "$a" in
           back|ถอย) extra+=(--back) ;;
-          both|สองทาง) extra+=(--both) ;;  # วัดสองทิศครั้งเดียว แล้วจูนเดินหน้าตามเป้าแยกล้อ
-          [0-9]*s) extra+=(--seconds "${a%s}") ;;  # เช่น 3s = หมุน 3 วิแล้วหยุดเอง (จูนบนพื้น) · both 3s = ไป 3 กลับ 3
+          both|สองทาง) extra+=(--both) ;;  # measure both directions once, then tune forward per wheel to the target
+          [0-9]*s) extra+=(--seconds "${a%s}") ;;  # e.g. 3s = spin 3 s then stop by itself (floor tuning) · both 3s = 3 out, 3 back
           *[0-9]*) extra+=(--target "$a") ;;
-          *) echo "ใช้: arm wheel-tune [back|both] [rpm เป้าหมาย] [วินาที เช่น 3s]"; exit 1 ;;
+          *) echo "Usage: arm wheel-tune [back|both] [target rpm] [seconds, e.g. 3s]"; exit 1 ;;
         esac
       done
       ros_tty ros2 run humanoi_base wheel_tune tune "${extra[@]}"
@@ -669,31 +669,31 @@ EOF
   run|goto)
     if [ "$cmd" = goto ]; then
       arm=$(arm_name "${1:-}")
-      [ -n "$arm" ] && [ $# -ge 2 ] || { echo "ใช้: arm goto <left|right> <ชื่อท่า>   (ดูชื่อด้วย arm list)"; exit 1; }
-      target="@$arm:$2"; what="แขน $arm ไปท่า '$2'"
+      [ -n "$arm" ] && [ $# -ge 2 ] || { echo "Usage: arm goto <left|right> <pose name>   (list the names with arm list)"; exit 1; }
+      target="@$arm:$2"; what="$arm arm to pose '$2'"
     else
-      [ $# -ge 1 ] || { echo "ใช้: arm run <ชื่อโปรแกรม>   (ดูชื่อด้วย arm list)"; exit 1; }
-      target="$1"; what="เล่นโปรแกรม '$1'"
+      [ $# -ge 1 ] || { echo "Usage: arm run <program name>   (list the names with arm list)"; exit 1; }
+      target="$1"; what="Playing program '$1'"
     fi
     need_player
     need_no_trim_pending
-    echo "$what ... (หยุดฉุกเฉิน: arm stop หรือปิดสวิตช์ไฟแขน)"
+    echo "$what ... (emergency stop: arm stop or switch off arm power)"
     ros bash -c "timeout 600 ros2 topic echo /arm/done --once --field data 2>/dev/null & E=\$!; sleep 1.5; \
       ros2 topic pub --once /arm/run std_msgs/msg/String \"{data: '$target'}\" >/dev/null; wait \$E" \
       | sed -n 's/^\(.*:ok\)$/  ✓ \1/p; s/^\(.*:\(error\|stopped\|rejected\).*\)$/  ✗ \1/p' \
-      | grep . || echo "  ? ไม่ได้รับผลภายใน 10 นาที — ดูหน้าต่าง arm player"
+      | grep . || echo "  ? no result within 10 minutes — check the arm player window"
     ;;
 
-  rps)  # เกมเป่ายิ้งฉุบ (ros2_ws/src/humanoi_games) — คู่มือ docs/RPS_GAME.md
+  rps)  # rock-paper-scissors game (ros2_ws/src/humanoi_games) — manual: docs/RPS_GAME.md
     case "${1:-}" in
       play)
-        is_running "lib/humanoi_games/rps_game" || { echo "✗ เปิดเกมก่อน (อีกหน้าต่าง): arm rps"; exit 1; }
-        echo "เป่า-ยิ้ง-ฉุบ! ... (หยุด: arm rps stop หรือปิดสวิตช์ไฟแขน)"
+        is_running "lib/humanoi_games/rps_game" || { echo "✗ start the game first (another window): arm rps"; exit 1; }
+        echo "Rock-paper-scissors! ... (stop: arm rps stop or switch off arm power)"
         ros bash -c "timeout 180 ros2 topic echo /rps/result --once --field data 2>/dev/null & E=\$!; sleep 1.5; \
           ros2 topic pub --once /rps/play std_msgs/msg/Empty '{}' >/dev/null; wait \$E" | rps_result
         ;;
       stop)
-        ros ros2 topic pub --once /rps/stop std_msgs/msg/Empty "{}" >/dev/null && echo "ส่งคำสั่งหยุดเกมแล้ว"
+        ros ros2 topic pub --once /rps/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Game stop sent"
         ;;
       ""|camera|random|topic|nohand|*:=*)
         player=camera; hand=true; extra=()
@@ -701,110 +701,110 @@ EOF
           case "$a" in
             camera|random|topic) player=$a ;;
             nohand) hand=false ;;
-            *:=*) extra+=("$a") ;;  # ส่งต่อให้ rps.launch.py เช่น pump_deg:=4
-            *) echo "✗ ไม่รู้จัก '$a' — ดู: arm rps help"; exit 1 ;;
+            *:=*) extra+=("$a") ;;  # passed on to rps.launch.py, e.g. pump_deg:=4
+            *) echo "✗ unknown '$a' — see: arm rps help"; exit 1 ;;
           esac
         done
-        is_running ros2_control_node || { echo "✗ เปิดระบบแขนก่อน (arm start left)"; exit 1; }
+        is_running ros2_control_node || { echo "✗ start the arm system first (arm start left)"; exit 1; }
         if is_running "lib/ar_program/arm_program"; then
-          echo "✗ ตัวเล่นโปรแกรมเปิดอยู่ (สั่งแขนเดียวกัน + ใช้พอร์ตมือ) — ปิดหน้าต่าง arm player ก่อน"; exit 1
+          echo "✗ program player is running (drives the same arm + uses the hand port) — close the arm player window first"; exit 1
         fi
-        if is_running "lib/humanoi_games/rps_game"; then echo "✗ เกมเปิดอยู่แล้ว — เล่น: arm rps play"; exit 1; fi
-        camera=true; is_running astra_camera && camera=false  # กล้องเปิดอยู่แล้ว (เช่นจาก yolo) ไม่ต้องเปิดซ้ำ
-        echo "เปิดเกมเป่ายิ้งฉุบ (ผู้เล่น: $player · มือ: $hand ${extra[*]}) — ปล่อยหน้าต่างนี้เปิดไว้ ปิดด้วย Ctrl+C"
-        echo "เล่น 1 ตา: arm rps play (อีกหน้าต่าง) · ต้องสอนท่าตั้งก่อน: arm teach left rps_ready"
+        if is_running "lib/humanoi_games/rps_game"; then echo "✗ game already running — play: arm rps play"; exit 1; fi
+        camera=true; is_running astra_camera && camera=false  # camera already running (e.g. from yolo), don't start it again
+        echo "Starting rock-paper-scissors (player: $player · hand: $hand ${extra[*]}) — keep this window open, Ctrl+C stops"
+        echo "Play 1 round: arm rps play (another window) · teach the ready pose first: arm teach left rps_ready"
         ros_tty ros2 launch humanoi_games rps.launch.py player:="$player" hand:="$hand" camera:="$camera" "${extra[@]}"
         ;;
       *)
         cat <<'EOF'
-ใช้: arm rps [camera|random|topic] [nohand] [ชื่อ:=ค่า ...]   เปิดเกม (เปิดค้าง)
-       camera = ดูมือผู้เล่นจากกล้อง (ค่าเริ่ม) · random = สุ่มแทนผู้เล่น (ทดสอบ) · nohand = ไม่ต่อมือจริง
-       ปรับได้ เช่น pump_deg:=4 (ระยะง้างข้อ 1: 5° = 8.6 วินาที, 4° = 7.7, 3° = 6.7) · robot_choice:=rock
-     arm rps play                           เล่น 1 ตา รอจนจบแล้วบอกผล
-     arm rps stop                           หยุดเกมกลางคัน
+Usage: arm rps [camera|random|topic] [nohand] [name:=value ...]   start the game (keeps running)
+       camera = read the player's hand by camera (default) · random = random player (test) · nohand = no real hand
+       Tunable, e.g. pump_deg:=4 (joint 1 wind-up: 5° = 8.6 s, 4° = 7.7, 3° = 6.7) · robot_choice:=rock
+     arm rps play                           play 1 round, wait for the end and report the result
+     arm rps stop                           stop the game midway
 EOF
         exit 1 ;;
     esac
     ;;
 
-  tray)  # กล้อง + หาตำแหน่งกล่องจากป้าย ArUco id 1 (humanoi_vision tray.launch.py) — ดูภาพ /tray/image/compressed
+  tray)  # camera + locate the tray from ArUco marker id 1 (humanoi_vision tray.launch.py) — view /tray/image/compressed
     if is_running "lib/humanoi_vision/tray_detector"; then
-      echo "✗ ตัวหากล่องเปิดอยู่แล้ว"; exit 1
+      echo "✗ tray locator already running"; exit 1
     fi
-    if is_running "lib/astra_camera/astra_camera_node"; then  # กล้องเปิดได้ทีละโปรแกรม
-      echo "✗ กล้องถูกเปิดอยู่โดยโปรแกรมอื่น (hand_eye_calibrate / yolo / arm rps) — ปิดหน้าต่างนั้นก่อน"
-      echo "  หรือใช้กล้องตัวที่เปิดอยู่: arm tray camera:=false"; exit 1
+    if is_running "lib/astra_camera/astra_camera_node"; then  # only one program at a time can open the camera
+      echo "✗ camera already in use (hand_eye_calibrate / yolo / arm rps) — close that window first"
+      echo "  or use the camera that's already open: arm tray camera:=false"; exit 1
     fi
     ros_tty ros2 launch humanoi_vision tray.launch.py "$@"
     ;;
 
-  tray-teach)  # สอนหยิบกล่องแบบทางลัด: ท่าแตะหาทิศกล้อง + ท่าจับจริง (humanoi_vision tray_teach)
+  tray-teach)  # shortcut tray-pick teaching: touch poses to find the camera direction + the real grasp pose (humanoi_vision tray_teach)
     if ! is_running "lib/humanoi_vision/tray_detector"; then
-      echo "✗ เปิดตัวหากล่องก่อน (อีกหน้าต่าง): arm tray"; exit 1
+      echo "✗ start the tray locator first (another window): arm tray"; exit 1
     fi
     arm=$(arm_name "${1:-left}")
-    [ -n "$arm" ] || { echo "ใช้: arm tray-teach [left|right]"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm tray-teach [left|right]"; exit 1; }
     ros_tty ros2 run humanoi_vision tray_teach --ros-args -p arm:="$arm"
     ;;
 
-  tray-pick)  # หยิบกล่องตามกล้อง ด้วยท่าจับที่สอนไว้ (humanoi_vision tray_pick) — ดูแผนก่อน ยืนยันแล้วค่อยขยับ
+  tray-pick)  # pick the tray using the camera with the taught grasp pose (humanoi_vision tray_pick) — shows the plan first, moves after confirm
     if ! is_running "lib/humanoi_vision/tray_detector"; then
-      echo "✗ เปิดตัวหากล่องก่อน (อีกหน้าต่าง): arm tray"; exit 1
+      echo "✗ start the tray locator first (another window): arm tray"; exit 1
     fi
     if ! is_running ros2_control_node; then
-      echo "✗ ระบบแขนยังไม่เปิด — arm start left ก่อน"; exit 1
+      echo "✗ arm system not running — arm start left first"; exit 1
     fi
     if ! is_running "lib/humanoi_games/amazinghand_node"; then
-      echo "✗ ตัวคุมมือยังไม่เปิด — arm player ก่อน (ใช้สั่งนิ้ว tray_grip0 / tray_grip)"; exit 1
+      echo "✗ hand controller not running — arm player first (drives the fingers for tray_grip0 / tray_grip)"; exit 1
     fi
     arm=$(arm_name "${1:-left}")
-    [ -n "$arm" ] || { echo "ใช้: arm tray-pick [left|right]"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm tray-pick [left|right]"; exit 1; }
     ros_tty ros2 run humanoi_vision tray_pick --ros-args -p arm:="$arm"
     ;;
 
-  hand-side)  # ชุดมือที่ใส่อยู่ (right = ชุดมือขวาตัวแรก, left = ชุดมือซ้าย) — ID 1-8 เหมือนกัน แยกเองไม่ได้
+  hand-side)  # hand kit fitted (right = the first right-hand kit, left = the left-hand kit) — both use IDs 1-8, can't be told apart automatically
     f=/humanoi_ws/src/humanoi_games/config/hand_side
     boards=/humanoi_ws/src/humanoi_games/config/hand_boards.yaml
-    if ros test -f "$boards"; then  # มือสองข้าง: บอร์ด/ชุดมือของแต่ละแขนอยู่ในไฟล์นี้ — hand-side ไม่ใช้แล้ว
-      echo "มือของแต่ละแขนตั้งใน $boards (ผูกด้วยหมายเลขบอร์ด):"
+    if ros test -f "$boards"; then  # two hands: each arm's board/hand kit is in this file — hand-side is no longer used
+      echo "Each arm's hand is set in $boards (bound by board serial number):"
       ros grep -E "^(left|right):" "$boards" | sed 's/^/  /'
-      echo "  แก้ไฟล์นั้นถ้าย้ายชุดมือ/บอร์ด · ดูหมายเลขบอร์ดที่เสียบอยู่: arm hand-scan"
+      echo "  edit that file if you move a hand kit/board · serials of the plugged-in boards: arm hand-scan"
       exit 0
     fi
     case "${1:-}" in
       "")
         side=$(ros cat "$f" 2>/dev/null || echo right)
-        echo "ชุดมือตอนนี้: $side   (เปลี่ยน: arm hand-side left|right)" ;;
+        echo "Current hand kit: $side   (change: arm hand-side left|right)" ;;
       left|right)
         if is_running "lib/humanoi_games/amazinghand_node" || is_running "lib/humanoi_games/hand_teach" \
           || is_running "lib/humanoi_games/hand_calibrate"; then
-          echo "✗ มีโปรแกรมใช้มืออยู่ (arm player / arm rps / hand-teach / hand-calibrate) — ปิดก่อนแล้วค่อยเปลี่ยน"; exit 1
+          echo "✗ hand in use (arm player / arm rps / hand-teach / hand-calibrate) — close it, then change"; exit 1
         fi
-        ros sh -c "mkdir -p ${f%/*} && echo $1 > $f" && echo "ตั้งเป็นชุดมือ$([ "$1" = left ] && echo ซ้าย || echo ขวา) แล้ว" \
-          "— ค่าคาลิเบรตและท่าที่สอนแยกตามชุดมือ" ;;
-      *) echo "ใช้: arm hand-side [left|right]"; exit 1 ;;
+        ros sh -c "mkdir -p ${f%/*} && echo $1 > $f" && echo "Set to the $([ "$1" = left ] && echo left || echo right) hand kit" \
+          "— calibration values and taught gestures are per hand kit" ;;
+      *) echo "Usage: arm hand-side [left|right]"; exit 1 ;;
     esac
     ;;
 
-  hand-scan)  # เช็กบอร์ดมือทุกตัว: servo ID ไหนตอบ baud ไหน ไฟเท่าไหร่ (อ่านอย่างเดียว) — humanoi_games/hand_scan.py
+  hand-scan)  # check all hand boards: which servo IDs answer, which baud, what voltage (read-only) — humanoi_games/hand_scan.py
     if is_running "lib/humanoi_games/amazinghand_node" || is_running "lib/humanoi_games/hand_teach"       || is_running "lib/humanoi_games/hand_calibrate"; then
-      echo "✗ มีโปรแกรมใช้พอร์ตมืออยู่ (arm player / arm rps / hand-teach / hand-calibrate) — ปิดก่อน"; exit 1
+      echo "✗ hand port in use (arm player / arm rps / hand-teach / hand-calibrate) — close it first"; exit 1
     fi
     ros_tty ros2 run humanoi_games hand_scan
     ;;
 
-  hand-teach)  # จัดท่ามือเอง (จ็อกทีละนิ้ว / ปล่อยให้ดัดด้วยมือ) แล้วบันทึก — humanoi_games/hand_teach.py
+  hand-teach)  # pose the hand yourself (jog finger by finger / go limp to bend by hand), then save — humanoi_games/hand_teach.py
     if is_running "lib/humanoi_games/amazinghand_node" || is_running "lib/humanoi_games/hand_calibrate"; then
-      echo "✗ มีโปรแกรมใช้พอร์ตมืออยู่ (arm player / arm rps / arm hand-calibrate) — ปิดก่อน"; exit 1
+      echo "✗ hand port in use (arm player / arm rps / arm hand-calibrate) — close it first"; exit 1
     fi
     arm=$(arm_name "${1:-left}")
-    [ -n "$arm" ] || { echo "ใช้: arm hand-teach [left|right]   (มือบนแขนไหน)"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm hand-teach [left|right]   (which arm the hand is on)"; exit 1; }
     ros_tty ros2 run humanoi_games hand_teach --arm "$arm"
     ;;
 
-  hand-calibrate)  # ตั้งค่ากลางนิ้ว (MiddlePos) ของมือ AmazingHand ด้วยตา — humanoi_games/hand_calibrate.py
+  hand-calibrate)  # set the finger middle positions (MiddlePos) of the AmazingHand by eye — humanoi_games/hand_calibrate.py
     if is_running "lib/humanoi_games/amazinghand_node" || is_running "lib/humanoi_games/hand_teach"; then
-      echo "✗ มีโปรแกรมใช้พอร์ตมืออยู่ (arm player / arm rps / arm hand-teach) — ปิดก่อน"; exit 1
+      echo "✗ hand port in use (arm player / arm rps / arm hand-teach) — close it first"; exit 1
     fi
     arm=left
     case "${1:-}" in left|l|1|ซ้าย|right|r|2|ขวา) arm=$(arm_name "$1"); shift ;; esac
@@ -812,37 +812,37 @@ EOF
     ;;
 
   stop)
-    ros ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}" >/dev/null && echo "ส่งคำสั่งหยุดแล้ว (ทุกแขน)"
+    ros ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Stop sent (all arms)"
     ;;
 
   list)
     ros ros2 run ar_program teach --list
     ;;
 
-  show)  # โชว์ทีละรอบ (humanoi_mission show / show_setup — config/shows.yaml, routes.yaml) · ชื่อโปรแกรม = ตารางโปรแกรม (เดิม)
+  show)  # show round by round (humanoi_mission show / show_setup — config/shows.yaml, routes.yaml) · a program name = program table (old behavior)
     sub="${1:-}"
     case "$sub" in
       "")
         ros ros2 run humanoi_mission show list
-        echo "ดูตารางโปรแกรมแขน: arm show <ชื่อโปรแกรม> · คำสั่งทั้งหมด: arm help show"
+        echo "View an arm program as a table: arm show <program name> · all commands: arm help show"
         ;;
       check)
-        [ $# -ge 2 ] || { echo "ใช้: arm show check <ชื่อโชว์>"; exit 1; }
+        [ $# -ge 2 ] || { echo "Usage: arm show check <show name>"; exit 1; }
         ros ros2 run humanoi_mission show check "$2"
         ;;
       route-record|route-set|dock-save|dock-set|verify)
         case "$sub" in
           route-record|dock-save)
-            is_running "lib/humanoi_base/relay_bridge" || { echo "✗ เปิดฐานล้อก่อน: arm base (อีกหน้าต่าง)"; exit 1; } ;;
+            is_running "lib/humanoi_base/relay_bridge" || { echo "✗ start the base first: arm base (another window)"; exit 1; } ;;
         esac
         if [ "$sub" = dock-save ] && ! is_running "ldlidar"; then
-          echo "✗ เปิด lidar ก่อน: arm lidar (อีกหน้าต่าง)"; exit 1
+          echo "✗ start the lidar first: arm lidar (another window)"; exit 1
         fi
         ros_tty ros2 run humanoi_mission show_setup "$@"
         docker exec "$C" chown 1000:1000 /humanoi_ws/src/humanoi_mission/config/routes.yaml 2>/dev/null
         ;;
-      test)  # ทดสอบตัวคุมโชว์แบบจำลองทั้งชุด (ROS_DOMAIN_ID แยก ไม่กวนระบบจริง) — tools/show_sim
-        [ -d "$HOME/Humanoi/tools/show_sim" ] || { echo "✗ ไม่มี ~/Humanoi/tools/show_sim"; exit 1; }
+      test)  # test the show controller in full simulation (separate ROS_DOMAIN_ID, doesn't disturb the real system) — tools/show_sim
+        [ -d "$HOME/Humanoi/tools/show_sim" ] || { echo "✗ ~/Humanoi/tools/show_sim not found"; exit 1; }
         docker exec "$C" rm -rf /tmp/show_sim && docker cp "$HOME/Humanoi/tools/show_sim" "$C:/tmp/show_sim" >/dev/null \
           && ros_tty bash /tmp/show_sim/run_show_tests.sh
         ;;
@@ -852,15 +852,15 @@ d = yaml.safe_load(open(sys.argv[1])) or {}
 sys.exit(0 if sys.argv[2] in (d.get("shows") or {}) else 1)' \
              /humanoi_ws/src/humanoi_mission/config/shows.yaml "$sub" 2>/dev/null; then
           if is_running "lib/humanoi_base/rc_arm_trigger"; then
-            echo "✗ arm remote เปิดอยู่ (SWB จะสั่งโปรแกรมซ้อน) — ปิดหน้าต่างนั้นก่อน"; exit 1
+            echo "✗ arm remote is running (SWB would trigger a second program) — close that window first"; exit 1
           fi
           if is_running "lib/humanoi_mission/show run" || is_running "lib/humanoi_mission/mission"; then
-            echo "✗ โชว์ / ภารกิจเปิดอยู่อีกหน้าต่าง — ปิดก่อน (q หรือ Ctrl+C)"; exit 1
+            echo "✗ a show / mission is running in another window — close it first (q or Ctrl+C)"; exit 1
           fi
           ros_tty ros2 run humanoi_mission show run "$sub"
           docker exec "$C" chown -R 1000:1000 /humanoi_ws/arm_logs 2>/dev/null
         else
-          ros ros2 run ar_program teach --show "$sub"  # ไม่ใช่ชื่อโชว์ = ดูโปรแกรมเป็นตาราง (คำสั่งเดิม)
+          ros ros2 run ar_program teach --show "$sub"  # not a show name = show the program as a table (old command)
         fi
         ;;
     esac
@@ -868,18 +868,18 @@ sys.exit(0 if sys.argv[2] in (d.get("shows") or {}) else 1)' \
 
   teach)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] && [ $# -ge 2 ] || { echo "ใช้: arm teach <left|right> <ชื่อท่า>   (บันทึกท่าปัจจุบันของแขนนั้น)"; exit 1; }
+    [ -n "$arm" ] && [ $# -ge 2 ] || { echo "Usage: arm teach <left|right> <pose name>   (saves that arm's current pose)"; exit 1; }
     need_no_trim_pending "$arm"
     ros ros2 run ar_program teach "$2" --arm "$arm"
     ;;
 
   program)
     [ $# -ge 2 ] || { cat <<'EOF'
-ใช้: arm program <ชื่อโปรแกรม> <ขั้น1> <ขั้น2> ...
-  แต่ละขั้น = <แขนซ้าย>/<แขนขวา>[/<มือซ้าย>[/<มือขวา>]]   ใช้ - ถ้าไม่ขยับ   wait=วินาที = รอ
-  ท่ามือ: rock paper scissors point like windup victory nonono relax
-  แขนกับมือในขั้นเดียวกันขยับพร้อมกัน — ให้แขนถึงก่อนแล้วค่อยกำ: แยกขั้น act1/- แล้ว -/-/rock
-  เช่น  arm program pick2 act1/act1 act2/- act3/act2 -/act3 wait=1.0 rest/rest
+Usage: arm program <program name> <step1> <step2> ...
+  Each step = <left arm>/<right arm>[/<left hand>[/<right hand>]]   use - for no move   wait=seconds = wait
+  Hand gestures: rock paper scissors point like windup victory nonono relax
+  Arm and hand in one step move together — arm first, then close the hand: split into act1/- then -/-/rock
+  e.g.  arm program pick2 act1/act1 act2/- act3/act2 -/act3 wait=1.0 rest/rest
         arm program grab act1/- -/-/rock act2/-/paper
 EOF
       exit 1; }
@@ -888,28 +888,28 @@ EOF
 
   delete)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] && [ $# -ge 2 ] || { echo "ใช้: arm delete <left|right> <ชื่อท่า>"; exit 1; }
+    [ -n "$arm" ] && [ $# -ge 2 ] || { echo "Usage: arm delete <left|right> <pose name>"; exit 1; }
     ros ros2 run ar_program teach --delete "$2" --arm "$arm"
     ;;
 
   delete-program)
-    [ $# -ge 1 ] || { echo "ใช้: arm delete-program <ชื่อโปรแกรม>"; exit 1; }
+    [ $# -ge 1 ] || { echo "Usage: arm delete-program <program name>"; exit 1; }
     ros ros2 run ar_program teach --delete-program "$1"
     ;;
 
-  j1-load)  # ภาระน้ำหนักแขนที่ J1 ของทุกท่า เทียบตอน calibrate — ar_program/j1_load.py
+  j1-load)  # arm weight load on J1 for every pose, compared with calibrate time — ar_program/j1_load.py
     arm=$(arm_name "${1:-}")
     ros ros2 run ar_program teach --j1-load ${arm:+--arm "$arm"}
     ;;
 
-  broke)  # จดเหตุการณ์ (รูด/ชน/...) + การขยับที่เกี่ยวข้องจาก motion_log — ar_program/broke.py
+  broke)  # log an event (slip/crash/...) + the related moves from motion_log — ar_program/broke.py
     [ $# -ge 1 ] || { ros ros2 run ar_program broke --help; exit 1; }
     if [ -t 0 ]; then ros_tty ros2 run ar_program broke "$@"; else ros ros2 run ar_program broke "$@"; fi
-    docker exec "$C" chown -R 1000:1000 /humanoi_ws/arm_logs 2>/dev/null  # ไฟล์จาก container เป็นของ root
+    docker exec "$C" chown -R 1000:1000 /humanoi_ws/arm_logs 2>/dev/null  # files from the container are owned by root
     ;;
 
   off)
-    echo "ปิดทุกอย่างของแขน (แขนค้างที่ท่าปัจจุบัน)..."
+    echo "Stopping everything arm-related (arms hold their current pose)..."
     for p in "ros2 launch ar_program" "ros2 launch ar_dual" "ros2 launch ar_gz_bringup" \
              "ros2 launch ar_hardware_interface" "lib/humanoi_base/rc_arm_trigger" "ar_calibrate.py" \
              "ros2 launch humanoi_games"; do
@@ -929,61 +929,61 @@ EOF
     bash "$0" status
     ;;
 
-  up)  # เปิดชุดโชว์ใน tmux (lidar base แขน player กล้อง โชว์) — เน็ต / SSH หลุด โปรแกรมไม่ตาย คุมด้วยรีโมทต่อได้
-    command -v tmux >/dev/null || { echo "✗ ยังไม่มี tmux — ติดตั้งครั้งเดียว (ต้องมีเน็ต): sudo apt install tmux"; exit 1; }
+  up)  # start the show set in tmux (lidar base arm player camera show) — network / SSH drops don't kill programs, RC control continues
+    command -v tmux >/dev/null || { echo "✗ tmux not installed — install once (needs internet): sudo apt install tmux"; exit 1; }
     S=humanoi
     arm=$(arm_name "${1:-left}"); show_name="${2:-ab}"
-    [ -n "$arm" ] || { echo "ใช้: arm up [left|right] [ชื่อโชว์ | none]   (ค่าเริ่ม: left ab · none = ยังไม่เปิดโชว์)"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm up [left|right] [show name | none]   (default: left ab · none = don't start the show yet)"; exit 1; }
     me="bash $(realpath "$0")"
-    win() {  # win <ชื่อ> <คำสั่ง arm...> — จบ/พังแล้วหน้าต่างค้างไว้ให้อ่าน
+    win() {  # win <name> <arm command...> — when it ends/crashes, the window stays open to read
       local name=$1; shift
-      local cmdline="$me $*; echo; read -r -p '[$name] จบแล้ว — Enter = ปิดหน้าต่างนี้' _"
+      local cmdline="$me $*; echo; read -r -p '[$name] finished — Enter = close this window' _"
       if tmux has-session -t "$S" 2>/dev/null; then tmux new-window -t "$S" -n "$name" "$cmdline"
       else tmux new-session -d -s "$S" -n "$name" "$cmdline"; fi
     }
-    wait_for() {  # wait_for <pattern> <ชื่อ> <วินาที>
+    wait_for() {  # wait_for <pattern> <name> <seconds>
       for _ in $(seq 1 "$3"); do is_running "$1" && return 0; sleep 1; done
-      echo "✗ $2 ไม่ขึ้นใน $3 วินาที — ดูหน้าต่างนั้น: tmux attach -t $S"; return 1
+      echo "✗ $2 didn't come up within $3 seconds — check that window: tmux attach -t $S"; return 1
     }
-    if tmux has-session -t "$S" 2>/dev/null; then  # เปิดอยู่แล้ว (เช่น arm up left none ตอนตั้งหน้างาน) -> เติมโชว์
+    if tmux has-session -t "$S" 2>/dev/null; then  # already running (e.g. arm up left none during on-site setup) -> add the show
       if [ "$show_name" != none ] && ! tmux list-windows -t "$S" -F '#W' | grep -qx show; then
         win show show "$show_name"
         tmux select-window -t "$S:show"
-        echo "✓ เพิ่มหน้าต่างโชว์ $show_name — รอ SWB · ดู: tmux attach -t $S"
+        echo "✓ Added show window $show_name — waiting for SWB · view: tmux attach -t $S"
       else
-        echo "ชุดโชว์เปิดอยู่แล้ว — ดู: tmux attach -t $S · ปิด: arm down"
+        echo "Show set already running — view: tmux attach -t $S · stop: arm down"
       fi
       exit 0
     fi
     cat <<EOF
-เปิดชุดโชว์ใน tmux '$S' (แขน$([ "$arm" = left ] && echo ซ้าย || echo ขวา) · โชว์ $show_name):
+Starting the show set in tmux '$S' ($([ "$arm" = left ] && echo left || echo right) arm · show $show_name):
   lidar → base → arm start $arm → player → tray$([ "$show_name" != none ] && echo " → show $show_name")
- • แขนต้อง calibrate แล้ว (ไฟแขนไม่ได้ดับหลัง calibrate) · กล่องวางที่ A · หุ่นจอดหน้าโต๊ะ A
- • เปิดเสร็จ คุมด้วยรีโมทได้เลย (SWB เริ่ม/ยืนยัน · SWD หยุด) ไม่ต้องมีโน้ตบุ๊ก
- • ดูหน้าจอ: tmux attach -t $S (Ctrl+B แล้ว n = หน้าต่างถัดไป · Ctrl+B แล้ว d = ออกโดยไม่ปิด)
+ • Arm calibrated (no arm power cut since) · tray at A · robot parked in front of table A
+ • Once up, control with the RC remote (SWB start/confirm · SWD stop), no laptop needed
+ • Watch: tmux attach -t $S (Ctrl+B then n = next window · Ctrl+B then d = detach, keeps running)
 EOF
-    read -r -p "พร้อมแล้วกด Enter (ยกเลิก Ctrl+C) " _
+    read -r -p "Ready? Press Enter (cancel: Ctrl+C) " _
     win lidar lidar;  wait_for ldlidar "lidar" 20 || exit 1
-    win base base;    wait_for "lib/humanoi_base/relay_bridge" "ฐานล้อ" 20 || exit 1
-    win arms start "$arm"; wait_for "__node:=${arm}_controller_manager" "ระบบแขน" 40 || exit 1
-    sleep 8  # ตัวคุมแขนโหลด controller
-    win player player; wait_for "lib/ar_program/arm_program" "ตัวเล่นโปรแกรม" 30 || exit 1
-    win tray tray;    wait_for "lib/humanoi_vision/tray_detector" "กล้อง/ตัวหากล่อง" 40 || exit 1
+    win base base;    wait_for "lib/humanoi_base/relay_bridge" "base" 20 || exit 1
+    win arms start "$arm"; wait_for "__node:=${arm}_controller_manager" "arm system" 40 || exit 1
+    sleep 8  # the arm controller loads its controllers
+    win player player; wait_for "lib/ar_program/arm_program" "program player" 30 || exit 1
+    win tray tray;    wait_for "lib/humanoi_vision/tray_detector" "camera/tray locator" 40 || exit 1
     if [ "$show_name" = none ]; then
-      echo "✓ เปิดครบ (ยังไม่เปิดโชว์) — ตั้งหน้างานต่อได้ · เปิดโชว์ทีหลัง: arm up $arm <ชื่อโชว์>"; exit 0
+      echo "✓ All up (show not started) — carry on with on-site setup · start the show later: arm up $arm <show name>"; exit 0
     fi
     sleep 5
     win show show "$show_name"
     tmux select-window -t "$S:show"
-    echo "✓ เปิดครบแล้ว — โชว์รอ SWB · ดู: tmux attach -t $S · ปิดทั้งชุด: arm down"
+    echo "✓ All up — show waiting for SWB · view: tmux attach -t $S · stop the whole set: arm down"
     ;;
 
-  down)  # ปิดชุดโชว์ที่เปิดด้วย arm up (Ctrl+C ทีละหน้าต่าง ย้อนลำดับ) — แขนค้างท่าเดิม ไม่ตัดไฟ
+  down)  # stop the show set started with arm up (Ctrl+C per window, reverse order) — arms hold their pose, power stays on
     S=humanoi
-    command -v tmux >/dev/null && tmux has-session -t "$S" 2>/dev/null || { echo "ไม่มีชุดโชว์เปิดอยู่ (arm up)"; exit 0; }
+    command -v tmux >/dev/null && tmux has-session -t "$S" 2>/dev/null || { echo "No show set running (arm up)"; exit 0; }
     for w in show tray player arms base lidar; do
       tmux list-windows -t "$S" -F '#W' | grep -qx "$w" || continue
-      echo "ปิด $w ..."
+      echo "Stopping $w ..."
       tmux send-keys -t "$S:$w" C-c
       sleep 3
     done
@@ -996,12 +996,12 @@ EOF
     ;;
 
   *)
-    echo "✗ ไม่รู้จักคำสั่ง 'arm $cmd'"
-    if [[ "$cmd" =~ ^[a-z][a-z-]+$ ]]; then  # คำสั่งที่ขึ้นต้นเหมือนกัน
+    echo "✗ Unknown command 'arm $cmd'"
+    if [[ "$cmd" =~ ^[a-z][a-z-]+$ ]]; then  # commands that start the same way
       hits=$(help_text | grep -E "^   arm ${cmd:0:3}" || true)
-      [ -n "$hits" ] && { echo "ชื่อคล้ายกัน:"; echo "$hits"; }
+      [ -n "$hits" ] && { echo "Similar commands:"; echo "$hits"; }
     fi
-    echo "ดูทั้งหมด: arm help · ทีละหมวด: arm help <หมวด> ($HELP_TOPICS)"
+    echo "All commands: arm help · one topic: arm help <topic> ($HELP_TOPICS)"
     exit 1
     ;;
 esac

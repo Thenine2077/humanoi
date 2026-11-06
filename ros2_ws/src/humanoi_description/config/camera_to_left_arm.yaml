@@ -1,5 +1,5 @@
-# ตำแหน่งกล้อง Astra Pro เทียบกับฐานแขนleft — humanoi_vision tray_teach 2026-10-22 10:04 UTC จากการสอนจับกล่อง 5 ครั้ง
-# คลาดเฉลี่ย 8.2 mm (ท่าจับที่ทำนาย vs ที่สอน) · แม่นรอบบริเวณที่สอน · ความสูงกล้องอาจเพี้ยน (ไม่มีผลกับกล่องบนโต๊ะเดิม)
+# Astra Pro camera pose relative to the left arm base — humanoi_vision tray_teach 2026-10-22 10:04 UTC from 5 taught tray grasps
+# mean error 8.2 mm (predicted vs taught grasp pose) · accurate around the taught area · camera height may be off (no effect for a tray on the same table)
 parent_frame: left_base_link
 child_frame: camera_link
 x: 0.35634

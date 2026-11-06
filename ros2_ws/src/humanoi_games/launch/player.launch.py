@@ -1,10 +1,10 @@
-"""ตัวเล่นโปรแกรมแขน (ar_program) + ตัวคุมมือ (amazinghand_node) — โปรแกรมที่มีท่ามือเล่นได้ครบ
+"""Arm program player (ar_program) + hand controller (amazinghand_node) — plays programs including hand gestures
 
   ros2 launch humanoi_games player.launch.py                 # = arm player
-  ros2 launch humanoi_games player.launch.py hand:=false     # ไม่ต่อมือจริง (ตัวคุมมือแค่ log ท่า)
+  ros2 launch humanoi_games player.launch.py hand:=false     # no real hand (the hand controller only logs gestures)
 
-ตัวคุมมือเปิดพอร์ตมือ — ห้ามเปิดพร้อมเกม (arm rps) หรือ arm hand-calibrate (ใช้พอร์ตเดียวกัน)
-มือสองข้าง: ตัวคุมมือหนึ่งตัวต่อแขนที่มีใน humanoi_games/config/hand_boards.yaml (ไม่มีไฟล์ = แขนซ้ายแบบเดิม)
+The hand controller opens the hand port — don't run it together with the game (arm rps) or arm hand-calibrate (same port)
+Two hands: one hand controller per arm listed in humanoi_games/config/hand_boards.yaml (no file = left arm as before)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -25,8 +25,8 @@ def hand_nodes(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("speed", default_value="0.19", description="ความเร็วแขน rad/s (เพดาน 0.19)"),
-        DeclareLaunchArgument("hand", default_value="true", description="false = ไม่ต่อมือจริง"),
+        DeclareLaunchArgument("speed", default_value="0.19", description="arm speed rad/s (max 0.19)"),
+        DeclareLaunchArgument("hand", default_value="true", description="false = no real hand"),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 PathJoinSubstitution([FindPackageShare("ar_program"), "launch", "arm_program.launch.py"])),

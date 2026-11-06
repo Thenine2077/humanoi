@@ -1,26 +1,26 @@
-"""ผิวโต๊ะจาก depth + ตำแหน่งของที่วางบนโต๊ะโดยไม่ต้องใช้ depth ที่ตัวของ — ไม่พึ่ง ROS (ทดสอบบน PC ได้)
+"""Table surface from depth + position of objects on the table without needing depth on the object itself — no ROS needed (testable on a PC)
 
-ใช้กับของที่อยู่ใกล้กว่าระยะต่ำสุดของ depth (~55-60 cm) ซึ่งเป็นพื้นที่ที่แขนเอื้อมถึง:
-- ผิวโต๊ะ = แผ่นเรียบที่จุด depth ส่วนใหญ่วางอยู่และ "หงายขึ้น" หากล้อง (ไม่ใช่ผนัง) — โต๊ะเรียบทั้งแผ่น
-  depth วัดส่วนไกลได้ก็รู้ส่วนใกล้ที่วัดไม่ได้ด้วย
-- ของบนโต๊ะ: เส้นจากกล้องผ่านขอบล่างกลางกรอบ YOLO (ก้นของด้านหน้า) ชนผิวโต๊ะ = จุดเริ่ม แล้วมองของเป็น
-  ทรงกระบอกตั้งบนโต๊ะ หาตำแหน่งฐาน รัศมี ความสูง ที่ฉายลงภาพแล้วได้กรอบตรงกับกรอบ YOLO
-ทุกอย่างอยู่ในเฟรมกล้อง optical (X ขวา, Y ลง, Z ไปข้างหน้า) หน่วยเมตร
+For objects closer than the depth minimum range (~55-60 cm), which is the area the arm can reach:
+- table surface = the flat plane most depth points lie on that "faces up" toward the camera (not a wall) — the table is flat all over,
+  so measuring the far part with depth also gives the near part that depth can't measure
+- object on the table: the ray from the camera through the bottom-center of the YOLO box (front bottom of the object) hits the table = start point, then model the object as
+  an upright cylinder on the table and find the base position, radius and height whose image projection matches the YOLO box
+Everything is in the camera optical frame (X right, Y down, Z forward), in meters
 """
 import cv2
 import numpy as np
 
 
 def rays(uv, K, D):
-    """พิกเซล (Nx2) -> ทิศรังสีจากกล้อง (Nx3, z = 1) หลังแก้ความโค้งเลนส์"""
+    """Pixels (Nx2) -> ray directions from the camera (Nx3, z = 1) after lens undistortion"""
     xy = cv2.undistortPoints(np.asarray(uv, np.float64).reshape(-1, 1, 2), K, D).reshape(-1, 2)
     return np.column_stack([xy, np.ones(len(xy))])
 
 
 def fit_table(points, tol=0.008, iters=200, min_up=0.3, rng=None):
-    """จุด 3D (Nx3) -> (n, d, สัดส่วนจุดบนโต๊ะ) ที่ n·X = d และ n ชี้จากโต๊ะขึ้นหากล้อง — หรือ None
+    """3D points (Nx3) -> (n, d, fraction of points on the table) with n·X = d and n pointing up from the table toward the camera — or None
 
-    นับเฉพาะแผ่นที่หงายขึ้น (n_y < -min_up — แกน Y ของเฟรม optical ชี้ลง) จึงไม่เลือกผนังหรือด้านข้างของ"""
+    Only counts planes that face up (n_y < -min_up — the optical frame Y axis points down), so walls or object sides are never chosen"""
     if len(points) < 200:
         return None
     rng = rng if rng is not None else np.random.default_rng()
@@ -31,9 +31,9 @@ def fit_table(points, tol=0.008, iters=200, min_up=0.3, rng=None):
         if nn < 1e-9:
             continue
         n /= nn
-        if n @ a > 0:          # ให้ชี้เข้าหากล้อง (กล้องอยู่ที่จุดกำเนิด)
+        if n @ a > 0:          # make it point toward the camera (camera is at the origin)
             n = -n
-        if n[1] > -min_up:     # ไม่หงายขึ้น = ผนัง / ด้านข้างของ
+        if n[1] > -min_up:     # not facing up = wall / object side
             continue
         cnt = np.count_nonzero(np.abs((points - a) @ n) < tol)
         if cnt > best_n:
@@ -50,7 +50,7 @@ def fit_table(points, tol=0.008, iters=200, min_up=0.3, rng=None):
 
 
 def hit(ray, plane):
-    """จุดที่รังสีชนระนาบ หรือ None (ขนาน / อยู่หลังกล้อง)"""
+    """Point where the ray hits the plane, or None (parallel / behind the camera)"""
     n, d = plane[0], plane[1]
     den = n @ ray
     if abs(den) < 1e-6 or d / den <= 0:
@@ -59,7 +59,7 @@ def hit(ray, plane):
 
 
 def _cylinder_box(B, r, h, n, e1, e2, K, D):
-    """กรอบในภาพ (x1, y1, x2, y2) ของทรงกระบอกตั้งบนโต๊ะ: ฐานกลางที่ B รัศมี r สูง h"""
+    """Image box (x1, y1, x2, y2) of an upright cylinder on the table: base center at B, radius r, height h"""
     th = np.linspace(0, 2 * np.pi, 36, endpoint=False)
     ring = np.outer(np.cos(th), e1) + np.outer(np.sin(th), e2)
     pts = np.vstack([B + r * ring, B + r * ring + h * n])
@@ -68,12 +68,12 @@ def _cylinder_box(B, r, h, n, e1, e2, K, D):
 
 
 def object_on_table(box, K, D, plane, img_w, img_h, margin=2):
-    """ของที่ตั้งบนโต๊ะ -> (ใจกลางของที่ครึ่งความสูง, กว้าง, สูง) หรือ None
+    """Object standing on the table -> (object center at half height, width, height) or None
 
-    มองของเป็นทรงกระบอกตั้งบนโต๊ะ แล้วหา ตำแหน่งฐาน (2) + รัศมี + ความสูง ที่ฉายลงภาพแล้วได้กรอบตรงกับกรอบ
-    ของ YOLO มากที่สุด (กรอบ 4 ด้าน = 4 สมการ) — คิดแบบง่ายจากมุมกรอบตรงๆ คลาดได้ 1-4 cm เพราะหัวของ
-    ที่อยู่ใกล้กล้องกว่าจะดูกว้างและเอียงออกด้านข้างตามมุมมอง
-    None เมื่อก้นของเลยขอบล่างภาพ (ไม่เห็นจุดที่วางบนโต๊ะ) หรือเส้นไม่ชนโต๊ะ"""
+    Models the object as an upright cylinder on the table, then finds base position (2) + radius + height whose image projection best matches
+    the YOLO box (4 box sides = 4 equations) — a simple fit straight from the box corners, can be off by 1-4 cm because the top of an object
+    closer to the camera looks wider and leans sideways with perspective
+    None when the object bottom is past the bottom image edge (its contact point on the table is not visible) or the ray misses the table"""
     x1, y1, x2, y2 = box
     if y2 >= img_h - margin:
         return None
@@ -81,13 +81,13 @@ def object_on_table(box, K, D, plane, img_w, img_h, margin=2):
     front = hit(rays([((x1 + x2) / 2, y2)], K, D)[0], plane)
     if front is None:
         return None
-    e1 = front - (front @ n) * n               # ทิศถอยห่างจากกล้องตามแนวโต๊ะ
+    e1 = front - (front @ n) * n               # direction away from the camera along the table
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(n, e1)
-    use = np.array([x1 > margin, y1 > margin, x2 < img_w - margin, True])  # ด้านที่ติดขอบภาพใช้ไม่ได้
+    use = np.array([x1 > margin, y1 > margin, x2 < img_w - margin, True])  # sides touching the image edge can't be used
     obs = np.array(box, float)
     r0 = float(np.clip((x2 - x1) / K[0, 0] * front[2] / 2 * 0.8, 0.01, 0.10))
-    x = np.array([r0, 0.0, r0, 0.1])           # ฐานเลื่อนจากขอบหน้า (ถอยหลัง, ด้านข้าง), รัศมี, สูง
+    x = np.array([r0, 0.0, r0, 0.1])           # base offset from the front edge (back, sideways), radius, height
 
     def residual(v):
         return (_cylinder_box(front + v[0] * e1 + v[1] * e2, v[2], v[3], n, e1, e2, K, D) - obs)[use]

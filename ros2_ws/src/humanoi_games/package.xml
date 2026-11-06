@@ -3,7 +3,7 @@
 <package format="3">
   <name>humanoi_games</name>
   <version>0.0.1</version>
-  <description>เกมสนุกๆ ของหุ่น Humanoi — เป่ายิ้งฉุบด้วยแขน AR4 + มือ AmazingHand + กล้อง</description>
+  <description>Fun games for the Humanoi robot — rock-paper-scissors with AR4 arms + AmazingHand hands + camera</description>
   <maintainer email="nayzalovehrk@gmail.com">User</maintainer>
   <license>MIT</license>
 
@@ -20,7 +20,7 @@
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python3-serial</exec_depend>
-  <!-- ไม่มีใน apt — ติดตั้งด้วย pip (ดู docs/RPS_GAME.md): rustypot (มือ), mediapipe 1.1.1 (ตาดูมือผู้เล่น) -->
+  <!-- Not in apt — install with pip (see docs/RPS_GAME.md): rustypot (hands), mediapipe 1.1.1 (reads the player's hand) -->
 
   <test_depend>python3-pytest</test_depend>
 

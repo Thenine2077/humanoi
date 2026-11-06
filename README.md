@@ -1,101 +1,101 @@
 # Humanoi
 
-### หุ่นยนต์สองแขนบนฐานล้อ mecanum — มองเห็น หยิบจับ เล่นกับคนได้ · ROS 2 Jazzy บน Raspberry Pi 5
+### A two-armed robot on a mecanum base that sees, grasps, and plays with people · ROS 2 Jazzy on a Raspberry Pi 5
 
 <p align="center">
-  <img src="docs/images/arm_hand.jpg" width="31%" alt="แขน AR4 กับมือ AmazingHand">
-  <img src="docs/images/dual_arms_tray.jpg" width="31%" alt="สองแขนบนเสา กล่อง และกล้อง Astra Pro">
-  <img src="docs/images/hand_closeup.jpg" width="31%" alt="มือห้านิ้ว AmazingHand บนแขนซ้าย">
+  <img src="docs/images/arm_hand.jpg" width="31%" alt="AR4 arm with an AmazingHand">
+  <img src="docs/images/dual_arms_tray.jpg" width="31%" alt="Two arms on the mast, a tray, and the Astra Pro camera">
+  <img src="docs/images/hand_closeup.jpg" width="31%" alt="Five-finger AmazingHand on the left arm">
 </p>
 
-Humanoi คือหุ่นยนต์สาธิตสำหรับงานนิทรรศการและลูกค้า ออกแบบให้เห็นว่าหุ่นที่ **มีสองแขน มีมือห้านิ้ว มีตา
-และเคลื่อนที่ได้** ทำงานร่วมกันเป็นระบบเดียวได้อย่างไร — แขนกลอุตสาหกรรมขนาดเล็กสองตัวติดบนเสากลาง
-ปลายแขนเป็นมือหุ่นยนต์ห้านิ้ว กล้อง depth ใต้คางเป็นตา ลิดาร์ช่วยรู้รอบตัว ทั้งหมดตั้งอยู่บนฐานล้อ mecanum
-ที่เคลื่อนที่ได้ทุกทิศทาง และควบคุมด้วย ROS 2 บนคอมพิวเตอร์บอร์ดเดียว
+Humanoi is a demo robot for exhibitions and customers. It shows how a robot with **two arms, five-finger hands, eyes,
+and mobility** can work together as a single system: two small industrial arms mounted on a central mast,
+five-finger robot hands at the arm ends, a depth camera under the chin as eyes, and a lidar for awareness of its
+surroundings — all on an omnidirectional mecanum base and controlled by ROS 2 on a single-board computer.
 
-ทั้งโปรเจกต์ประกอบจากชิ้นส่วนที่หาได้และซอฟต์แวร์ open source (แขน AR4, มือ AmazingHand, ROS 2, MoveIt)
-แล้วเขียนส่วนที่ทำให้มันใช้งานได้จริงเพิ่มเอง — ตั้งแต่เฟิร์มแวร์บอร์ดคุมแขน ไปจนถึงแอปที่หุ่นเล่นกับคน
+The project is built from off-the-shelf parts and open-source software (AR4 arm, AmazingHand, ROS 2, MoveIt),
+plus our own code for everything that makes it actually work — from the arm controller firmware to the apps the robot plays with people.
 
 ---
 
-## หุ่นทำอะไรได้แล้ว
+## What the robot can do
 
-### ✊✋✌️ เป่ายิงฉุบกับคน
-หุ่นยกแขนนับจังหวะ "เป่า-ยิ้ง-ฉุบ" มือออกท่าที่สุ่มไว้ กล้องอ่านมือผู้เล่นด้วย MediaPipe แล้วตัดสินผล —
-ชนะก็ชูนิ้วโป้ง แพ้ก็ส่ายนิ้ว · หน้าจอ HUD ใน Foxglove นับถอยหลัง 3-2-1 พร้อมจังหวะแขน
-ให้คนรอบๆ ดูเข้าใจว่าหุ่นกำลังทำอะไร · รายละเอียด: [`docs/RPS_GAME.md`](docs/RPS_GAME.md)
+### ✊✋✌️ Rock-paper-scissors with people
+The robot raises its arm to count "rock, paper, scissors", the hand throws a random gesture, and the camera reads the player's hand with MediaPipe
+to judge the result — a thumbs-up when it wins, a finger wag when it loses · A HUD in Foxglove counts down 3-2-1 in sync with the arm
+so onlookers can follow what the robot is doing · Details: [`docs/RPS_GAME.md`](docs/RPS_GAME.md)
 
-### 👋 ท่าทางที่ตั้งโปรแกรมไว้ (ทักทาย โบกมือ ฯลฯ)
-สอนท่าด้วยการลากโมเดลแขนใน MoveIt แล้วร้อยเป็นโปรแกรมที่สั่ง **สองแขน + มือ** ไปพร้อมกัน
-เช่น `move_readyP2/-/rock wait=0.5 helloL1/-/- ...` · เล่นได้จากคำสั่ง หรือโยกสวิตช์บนรีโมท FlySky
+### 👋 Programmed gestures (greeting, waving, etc.)
+Teach poses by dragging the arm model in MoveIt, then chain them into a program that drives **both arms + hands** together,
+e.g. `move_readyP2/-/rock wait=0.5 helloL1/-/- ...` · Play from a command or by flipping a switch on the FlySky remote
 
-### 📦 หยิบกล่องตามที่กล้องเห็น
-<img src="docs/calibration/tray_detector_view.jpg" width="360" align="right" alt="ภาพจากตัวหากล่อง">
+### 📦 Picking a tray the camera sees
+<img src="docs/calibration/tray_detector_view.jpg" width="360" align="right" alt="View from the tray detector">
 
-กล้องหาป้าย ArUco บนพื้นกล่อง → คำนวณว่ากล่องเลื่อนไปจากตอนสอนเท่าไหร่ → แขนเลื่อนมือตาม
-ลงเป็นเส้นตรง นิ้วจับหูกล่อง แล้วยกขึ้น
+The camera finds the ArUco marker on the tray floor → computes how far the tray has moved since teaching → the arm shifts the hand to match,
+moves down in a straight line, the fingers grip the tray handle, and it lifts.
 
-- **ไม่ต้องคาลิเบรตกล้อง-แขนแบบเต็มรูป**: แตะกล่องด้วยปลายนิ้ว 5 ครั้ง + สอนท่าจับจริงครั้งเดียว ก็หยิบได้
-- คำนวณ IK เองจากโมเดลแขน ไม่ต้องเปิด MoveIt · ปฏิเสธเองถ้ากล่องไกล/เบี้ยวเกิน หรือแขนอยู่ในท่าเสี่ยงชน
-- ความแม่นที่วัดได้จริง: ทายท่าจับจากกล่องที่เลื่อนไป 3 cm คลาด **5.5 mm** · หยิบจริงครั้งแรกสำเร็จ 26 ต.ค. 2026
+- **No full camera-arm calibration**: touch the tray with a fingertip 5 times + teach one real grasp pose, and it can pick
+- Computes IK itself from the arm model, without MoveIt · Refuses on its own if the tray is too far/skewed, or the arm is in a pose at risk of collision
+- Measured accuracy: predicting the grasp pose for a tray moved 3 cm is off by **5.5 mm** · First successful real pick on 26 Oct 2026
 
 <br clear="right">
 
-### 🚗 ฐานล้อ mecanum
-ขับได้ทั้งจากรีโมทและจาก ROS (`/cmd_vel`) · ทำแผนที่ห้องจริงด้วยลิดาร์ (SLAM) · นำทางอัตโนมัติด้วย Nav2
-ในซิม Gazebo
+### 🚗 Mecanum base
+Drive from the remote or from ROS (`/cmd_vel`) · Map a real room with the lidar (SLAM) · Autonomous navigation with Nav2
+in Gazebo sim
 
-### 👁️ มองเห็นวัตถุ
-YOLO รันบนการ์ด AI Hailo-10H ที่ ~29 เฟรม/วินาที แล้วใช้ภาพ depth หาตำแหน่ง 3 มิติของวัตถุที่เจอ
+### 👁️ Object detection
+YOLO runs on a Hailo-10H AI card at ~29 fps, then the depth image gives the 3D position of each detected object
 
 ### 🪞 Digital twin
-<img src="docs/images/rviz_dual_arms.jpg" width="360" align="right" alt="โมเดลสองแขนใน RViz">
+<img src="docs/images/rviz_dual_arms.jpg" width="360" align="right" alt="Dual-arm model in RViz">
 
-โมเดลหุ่นชุดเดียว (เสา หัว กล้อง สองแขน มือ) ใช้ร่วมกันทั้งหุ่นจริง, MoveIt (วางแผนท่าและเช็กการชน)
-และ Gazebo — สอนท่าและลองโปรแกรมบน PC กับแขนจำลองได้ก่อนส่งไปหุ่นจริง
+A single robot model (mast, head, camera, two arms, hands) is shared by the real robot, MoveIt (motion planning and collision checking),
+and Gazebo — teach poses and try programs on a PC with simulated arms before sending them to the real robot.
 
 <br clear="right">
 
 ---
 
-## ฮาร์ดแวร์
+## Hardware
 
-| ส่วน | อุปกรณ์ | หน้าที่ |
+| Part | Device | Role |
 |---|---|---|
-| สมอง | Raspberry Pi 5 (8 GB) + Hailo-10H AI HAT | ROS 2 ทั้งระบบใน Docker · YOLO บนการ์ด AI |
-| แขน ×2 | AR4 (clone ของ Annin Robotics) 6 แกน, Teensy 4.1 + stepper driver แบบ closed-loop, Arduino Nano | แขนซ้าย/ขวาติดเสาเดียวกัน ห่างกัน 11 cm |
-| มือ | AmazingHand (open source โดย Pollen Robotics) — servo บัส SCS0009 ×8 ต่อมือ | มือห้านิ้ว 4 นิ้ว × 2 ข้อ ทำท่าได้ (ค้อน กระดาษ กรรไกร ไลค์ จับ) |
-| ตา | Orbbec Astra Pro (RGB + depth) ใต้คาง | หากล่อง อ่านมือผู้เล่น ตรวจจับวัตถุ |
-| ฐาน | ล้อ mecanum ×4, มอเตอร์ ZKE2032 24 V, Arduino Mega 2560 + relay + PWM HW-687 | เคลื่อนที่ทุกทิศ |
-| รู้รอบตัว | ลิดาร์ LDRobot STL-19P | ทำแผนที่ หลบ/หยุดเมื่อมีคนขวาง |
-| สั่งการ | รีโมท FlySky FS-ST8 | ขับฐาน + สวิตช์สั่งแขนเล่นโปรแกรม/หยุด |
+| Brain | Raspberry Pi 5 (8 GB) + Hailo-10H AI HAT | Whole ROS 2 stack in Docker · YOLO on the AI card |
+| Arms ×2 | AR4 (Annin Robotics clone) 6-axis, Teensy 4.1 + closed-loop stepper drivers, Arduino Nano | Left/right arms on the same mast, 11 cm apart |
+| Hands | AmazingHand (open source by Pollen Robotics) — SCS0009 bus servos ×8 per hand | Five-finger hand, 4 fingers × 2 joints, makes gestures (rock, paper, scissors, like, grip) |
+| Eyes | Orbbec Astra Pro (RGB + depth) under the chin | Finds trays, reads the player's hand, detects objects |
+| Base | Mecanum wheels ×4, ZKE2032 24 V motors, Arduino Mega 2560 + relays + HW-687 PWM | Omnidirectional motion |
+| Awareness | LDRobot STL-19P lidar | Mapping, avoid/stop when a person is in the way |
+| Control | FlySky FS-ST8 remote | Drive the base + switches to make the arms play/stop a program |
 
 ---
 
-## สถาปัตยกรรมระบบ
+## System architecture
 
 ```mermaid
 flowchart LR
   subgraph PC["PC (Windows + WSL)"]
-    dev["พัฒนาโค้ด<br/>ซิม Gazebo · RViz · MoveIt"]
+    dev["Development<br/>Gazebo sim · RViz · MoveIt"]
   end
   subgraph Pi["Raspberry Pi 5 — Docker: ROS 2 Jazzy"]
-    apps["แอป<br/>เป่ายิงฉุบ · หยิบกล่อง · โปรแกรมท่าทาง"]
-    arm["ระบบแขน<br/>ros2_control สองแขน · ตัวเล่นโปรแกรม"]
-    hand["ตัวคุมมือ"]
-    vision["การมองเห็น<br/>หากล่อง · อ่านมือ · YOLO"]
-    base["ฐาน + นำทาง<br/>relay_bridge · SLAM · Nav2"]
+    apps["Apps<br/>rock-paper-scissors · tray pick · gesture programs"]
+    arm["Arm system<br/>dual-arm ros2_control · program player"]
+    hand["Hand controller"]
+    vision["Vision<br/>tray finder · hand reading · YOLO"]
+    base["Base + navigation<br/>relay_bridge · SLAM · Nav2"]
     fox["Foxglove bridge"]
   end
-  teensy["Teensy 4.1 ×2<br/>แขน AR4"]
-  servo["บอร์ดบัส servo<br/>มือ AmazingHand"]
+  teensy["Teensy 4.1 ×2<br/>AR4 arms"]
+  servo["Servo bus board<br/>AmazingHand"]
   cam["Astra Pro"]
   hailo["Hailo-10H"]
-  mega["Arduino Mega<br/>ล้อ + รีโมท"]
-  lidar["ลิดาร์"]
-  viewer["จอผู้ชม / ผู้ควบคุม"]
+  mega["Arduino Mega<br/>wheels + remote"]
+  lidar["Lidar"]
+  viewer["Audience / operator screen"]
 
-  dev -- "sync โค้ด" --> Pi
+  dev -- "code sync" --> Pi
   apps --> arm & hand
   vision --> apps
   arm <--> teensy
@@ -107,108 +107,108 @@ flowchart LR
   fox --> viewer
 ```
 
-**สามชั้น**
+**Three layers**
 
-1. **บอร์ดคุมฮาร์ดแวร์** — Teensy ของแต่ละแขนนับ step และคาลิเบรตกับลิมิตสวิตช์, บอร์ดบัส servo ของมือ,
-   Mega คุมล้อและอ่านรีโมท · เฟิร์มแวร์แขนเป็นฉบับที่เราแก้เอง (คาลิเบรตทีละข้อ, ชื่อแขนและค่าชดเชยเก็บในบอร์ด)
-2. **ROS 2 บน Pi** — ทุกอย่างรันใน container เดียว: ros2_control คุมสองแขนจากโมเดลรวม, ตัวเล่นโปรแกรมท่าทาง,
-   ตัวคุมมือ, โหนดการมองเห็น, ฐานและการนำทาง · Foxglove ใช้ดูภาพ/สถานะผ่านเว็บ
-3. **แอป** — เกม/งานที่หุ่นทำ เรียกใช้ชั้นล่างผ่าน topic และ action มาตรฐานของ ROS
-
----
-
-## เบื้องหลังทางเทคนิค
-
-**ทำให้แขน "รู้ตำแหน่งจริง" ทั้งที่ไม่มี encoder** — ตำแหน่งข้อต่อมาจากการนับ step หลังชนลิมิตสวิตช์
-ตัวเลขที่นับได้จึงคลาดจากมุมจริงข้อละหลายองศา เราวัดแต่ละข้อด้วยระดับน้ำ แล้วให้เฟิร์มแวร์เก็บค่าชดเชยไว้ใน
-EEPROM ของบอร์ด ตัวเลขในโปรแกรมจึงเป็นมุมจริง ลิมิตข้อต่อทุกชั้นเลื่อนตามอัตโนมัติจากไฟล์เดียว
-และระบบไม่ยอมเปิดถ้าบอร์ดกับไฟล์ไม่ตรงกัน
-
-**สองแขนที่หน้าตาเหมือนกันจนคอมพิวเตอร์แยกไม่ออก** — Teensy สองตัวรายงานหมายเลข USB ซ้ำกัน
-บอร์ดจึงเก็บชื่อแขนของตัวเอง (`left` / `right`) และระบบถามชื่อทุกครั้งที่เปิด — ย้ายสาย USB ได้โดยไม่ต้องตั้งค่าใหม่
-
-**คาลิเบรตกล้อง-แขนแบบ "ทางลัด"** — แขนยื่นไปทั่วภาพกล้องไม่ได้ hand-eye แบบเต็มรูปจึงไม่แม่น
-เราใช้แค่สิ่งที่ข้อมูลบอกได้จริง: แตะกล่องด้วยข้อมือมุมเดิมขณะเลื่อนกล่อง → ได้ "ทิศ" ของกล้องเทียบแขน (Kabsch)
-แล้วตอนหยิบเลื่อนท่าจับที่สอนไว้ตามระยะที่กล่องเลื่อน — ไม่ต้องรู้ตำแหน่งกล้อง และวัดความแม่นได้จากท่าจับที่สอนเพิ่ม
-
-**เคลื่อนที่ให้นุ่มพอสำหรับแขนที่แบกน้ำหนัก** — แขนยื่นไกลแล้วเร่งแรงเคยทำให้สายพานข้อ 1 รูด
-ทุกการเคลื่อนที่จึงวางแผนแบบเร่ง-คงที่-เบรก (trapezoid) ทุกข้อเริ่มและจบพร้อมกัน และช่วงหยิบจับวิ่งเป็นเส้นตรงช้าๆ
-
-**มือที่ทนการใช้งานจริง** — servo มือตัดแรงบิดเองเมื่อดันนานเกิน ตัวคุมมือจึงตรวจนิ้วที่ติด ถอยออก
-และเปิดแรงบิดคืนเอง · ชุดมือซ้าย/ขวามีค่าคาลิเบรตและท่าที่สอนแยกกัน
-
-**พัฒนาบน PC ใช้งานบน Pi** — โมเดลและ controller ชุดเดียวกันใช้ได้ทั้งแขนจริง แขนจำลอง และ Gazebo
-ทุกฟีเจอร์ของแขนทดสอบปลายถึงปลายกับแขนจำลองก่อนขึ้นหุ่นจริง
+1. **Hardware boards** — each arm's Teensy counts steps and calibrates against limit switches; a servo bus board drives each hand;
+   the Mega drives the wheels and reads the remote · The arm firmware is our own modified version (joint-by-joint calibration, arm name and zero trim stored on the board)
+2. **ROS 2 on the Pi** — everything runs in one container: ros2_control drives both arms from a combined model, plus the gesture program player,
+   hand controller, vision nodes, base and navigation · Foxglove shows images/status in a web browser
+3. **Apps** — games/tasks the robot performs, using the lower layers through standard ROS topics and actions
 
 ---
 
-## สถานะและก้าวต่อไป
+## Technical highlights
 
-| | งาน |
+**Making the arms "know their real position" without encoders** — joint positions come from counting steps after hitting the limit switches,
+so the counted values were off from the true angle by several degrees per joint. We measured each joint with a spirit level and had the firmware store the trim in
+the board's EEPROM, so the numbers in programs are true angles. Joint limits at every layer shift automatically from a single file,
+and the system refuses to start if the board and the file disagree.
+
+**Two arms so identical the computer can't tell them apart** — both Teensys report the same USB serial number,
+so each board stores its own arm name (`left` / `right`) and the system asks for it on every start — USB cables can be swapped without reconfiguring.
+
+**A "shortcut" camera-arm calibration** — the arm can't reach across the whole camera view, so full hand-eye calibration isn't accurate.
+We use only what the data can actually tell us: touching the tray with the wrist at a fixed angle while moving the tray → gives the camera's "orientation" relative to the arm (Kabsch),
+then at pick time the taught grasp pose is shifted by however far the tray moved — no need to know the camera position, and accuracy can be measured from extra taught grasp poses.
+
+**Motion smooth enough for an arm carrying a load** — reaching far and then accelerating hard used to make the J1 belt slip,
+so every move is planned as accelerate-cruise-brake (trapezoid), all joints start and finish together, and the grasp phase runs in a slow straight line.
+
+**Hands built for real use** — the hand servos cut their own torque when pushing for too long, so the hand controller detects stuck fingers, backs off,
+and re-enables torque by itself · The left/right hand kits have separate calibration values and taught gestures.
+
+**Develop on a PC, run on the Pi** — the same model and controllers work with the real arms, simulated arms, and Gazebo.
+Every arm feature is tested end to end with the simulated arms before going onto the real robot.
+
+---
+
+## Status and next steps
+
+| | Work |
 |---|---|
-| ✅ ใช้ได้แล้ว | ฐานขับด้วยรีโมท/ROS · SLAM · สองแขนบน ROS + MoveIt · โปรแกรมท่าทางสองแขน+มือ · เกมเป่ายิงฉุบ + HUD · หยิบกล่องตามกล้อง (แขนซ้าย) · YOLO บน Hailo · ค่าชดเชยศูนย์ข้อต่อทั้งสองแขน |
-| 🔧 กำลังทำ | มือขวาบนแขนขวา (ตัวคุมมือรองรับสองมือ) · พากล่องไปวางที่จุด B |
-| ⏭️ ถัดไป | เอนโค้ดเดอร์ล้อ + เดินตามเส้นทางที่ตั้งไว้ · ลิดาร์สั่งหยุดเมื่อมีคนขวาง แล้วหลบ · งานที่ใช้สองมือพร้อมกัน |
+| ✅ Working | Base driven by remote/ROS · SLAM · Both arms on ROS + MoveIt · Dual-arm + hand gesture programs · Rock-paper-scissors game + HUD · Camera-guided tray pick (left arm) · YOLO on Hailo · Joint zero trim on both arms |
+| 🔧 In progress | Right hand on the right arm (hand controller supports two hands) · Carrying the tray to point B |
+| ⏭️ Next | Wheel encoders + following a preset route · Lidar stops the robot when a person is in the way, then avoids · Tasks using both hands together |
 
 ---
 
-## โครงสร้างโค้ด
+## Code layout
 
-โปรเจกต์แบ่งเป็นสอง repo ที่วางไว้ข้างกัน
+The project is split into two repos placed side by side.
 
-**[humanoi](https://github.com/Thenine2077/humanoi)** (repo นี้) — ตัวหุ่น, Pi, แอป
+**[humanoi](https://github.com/Thenine2077/humanoi)** (this repo) — robot body, Pi, apps
 ```
 ├── ros2_ws/src/
-│   ├── humanoi_description/  โมเดลหุ่นเต็มตัว, โลก Gazebo, launch ซิม/กล้อง/ลิดาร์
-│   ├── humanoi_base/         สะพาน /cmd_vel → Mega, สวิตช์รีโมท → แขน
+│   ├── humanoi_description/  full robot model, Gazebo worlds, sim/camera/lidar launch
+│   ├── humanoi_base/         /cmd_vel → Mega bridge, remote switches → arms
 │   ├── humanoi_nav/          SLAM (slam_toolbox, rf2o) + Nav2
-│   ├── humanoi_vision/       YOLO (Hailo), หากล่อง (ArUco), สอน/หยิบกล่อง, IK แขน, คาลิเบรตกล้อง
-│   ├── humanoi_games/        เกมเป่ายิงฉุบ + HUD, อ่านมือผู้เล่น, ตัวคุมมือ AmazingHand + เครื่องมือสอนท่ามือ
-│   ├── humanoi_teleop/       ขับด้วยคีย์บอร์ด + โหนดทดสอบ
-│   └── ldlidar_ros2/, rf2o_laser_odometry/   third-party (ดู THIRD_PARTY.md)
-├── firmware/humanoi_base_mega/   Arduino Mega ของฐาน (ROS + รีโมท FlySky + สวิตช์สั่งแขน)
-├── docker/, docker-compose.yml   image ROS 2 Jazzy ของ Pi
-├── scripts/                      คำสั่งลัด `arm`, ส่งโค้ดไป Pi, ติดตั้ง
-└── docs/                         คู่มือ แผนงาน วงจร งบไฟ
+│   ├── humanoi_vision/       YOLO (Hailo), tray finder (ArUco), tray teach/pick, arm IK, camera calibration
+│   ├── humanoi_games/        rock-paper-scissors game + HUD, player hand reading, AmazingHand controller + hand gesture teaching tool
+│   ├── humanoi_teleop/       keyboard driving + test nodes
+│   └── ldlidar_ros2/, rf2o_laser_odometry/   third-party (see THIRD_PARTY.md)
+├── firmware/humanoi_base_mega/   base Arduino Mega (ROS + FlySky remote + arm switches)
+├── docker/, docker-compose.yml   ROS 2 Jazzy image for the Pi
+├── scripts/                      `arm` shortcut CLI, code sync to the Pi, setup
+└── docs/                         manuals, plans, wiring, power budget
 ```
 
-**[humanoi-ar4-arm](https://github.com/Thenine2077/humanoi-ar4-arm)** — แขน AR4
+**[humanoi-ar4-arm](https://github.com/Thenine2077/humanoi-ar4-arm)** — AR4 arms
 ```
 ├── ar4_ws/src/
-│   ├── ar_dual/       สองแขนบนเสา: โมเดลรวม + มือ, ros2_control สองบอร์ด, MoveIt, ค่าชดเชยศูนย์, เครื่องมือบอร์ด
-│   ├── ar_program/    ตัวเล่นโปรแกรมท่าทาง + สอนท่า (ท่า/โปรแกรมใน programs.yaml)
-│   ├── ar_gz_bringup/, ar_mirror/   ซิม Gazebo / แขนจริงคู่ซิม
-│   └── ar_description/, ar_hardware_interface/, ar_moveit_config/   จากผู้ขาย (ไม่แก้)
-└── firmware/AR4_ROS2_seq/   เฟิร์มแวร์ Teensy ฉบับของเรา (v3)
+│   ├── ar_dual/       two arms on the mast: combined model + hands, ros2_control for two boards, MoveIt, zero trim, board tools
+│   ├── ar_program/    gesture program player + pose teaching (poses/programs in programs.yaml)
+│   ├── ar_gz_bringup/, ar_mirror/   Gazebo sim / real arm paired with sim
+│   └── ar_description/, ar_hardware_interface/, ar_moveit_config/   from the vendor (unmodified)
+└── firmware/AR4_ROS2_seq/   our Teensy firmware (v3)
 ```
 
 ---
 
-## เริ่มใช้งาน
+## Getting started
 
 ```bash
-# บน Raspberry Pi
-cd ~/Humanoi && docker compose up -d     # เปิด container ROS 2
-arm help                                 # คำสั่งลัดคุมแขน มือ กล้อง เกม
-arm start                                # หน้าต่างที่ 1: เปิดสองแขน (เปิดค้างไว้)
-arm player                               # หน้าต่างที่ 2: ตัวเล่นโปรแกรม + ตัวคุมมือ
-arm run hello_pose                       # เล่นโปรแกรมท่าทาง
-arm rps                                  # เกมเป่ายิงฉุบ (ปิด arm player ก่อน · เริ่มรอบด้วย arm rps play)
+# On the Raspberry Pi
+cd ~/Humanoi && docker compose up -d     # start the ROS 2 container
+arm help                                 # shortcuts for arms, hands, camera, games
+arm start                                # window 1: start both arms (leave it running)
+arm player                               # window 2: program player + hand controller
+arm run hello_pose                       # play a gesture program
+arm rps                                  # rock-paper-scissors game (close arm player first · start a round with arm rps play)
 ```
 
-ส่งโค้ดจาก PC ไป Pi: `bash scripts/sync_to_pi.sh` (clone repo แขนไว้ข้างกันในชื่อโฟลเดอร์ `ar4`) ·
-ซิมบน PC (WSL Ubuntu-24.04): ดับเบิลคลิก `run_humanoi_gz.bat` หรือดู [`docs/RUN.md`](docs/RUN.md)
+Send code from the PC to the Pi: `bash scripts/sync_to_pi.sh` (clone the arm repo alongside, in a folder named `ar4`) ·
+Sim on the PC (WSL Ubuntu-24.04): double-click `run_humanoi_gz.bat` or see [`docs/RUN.md`](docs/RUN.md)
 
-## เอกสาร
+## Documentation
 
-| ไฟล์ | เนื้อหา |
+| File | Contents |
 |---|---|
-| [`docs/AR4_ARM_MANUAL.pdf`](docs/AR4_ARM_MANUAL.pdf) · [`AR4_ARM_COMMANDS.md`](docs/AR4_ARM_COMMANDS.md) | คู่มือแขน: คำสั่ง `arm`, MoveIt, รีโมท, calibrate, แก้ปัญหา |
-| [`docs/ARM_TRAY_PICK.md`](docs/ARM_TRAY_PICK.md) | ค่าชดเชยศูนย์ข้อต่อ, สอนและหยิบกล่อง, ผลที่วัดได้ |
-| [`docs/RPS_GAME.md`](docs/RPS_GAME.md) | เกมเป่ายิงฉุบ |
-| [`docs/SHOW.md`](docs/SHOW.md) · [`docs/MISSION.md`](docs/MISSION.md) | โชว์หยิบกล่อง A → B ทีละรอบ (`arm show`, `arm up`) · ตั้งหน้างาน · เครือข่ายในงาน |
-| [`docs/AMAZINGHAND.md`](docs/AMAZINGHAND.md) | มือ AmazingHand |
-| [`docs/PI_DOCKER.md`](docs/PI_DOCKER.md) | ROS 2 บน Raspberry Pi (Docker) |
-| [`docs/plan.md`](docs/plan.md) · [`docs/roadmap.html`](docs/roadmap.html) | แผนงาน / roadmap |
-| [`docs/power_budget.xlsx`](docs/power_budget.xlsx) · [`docs/wiring_relay_motor_4wd.md`](docs/wiring_relay_motor_4wd.md) | งบไฟ / วงจรฐาน |
-| [`docs/SYSTEM_WIRING.pdf`](docs/SYSTEM_WIRING.pdf) · [`.png`](docs/SYSTEM_WIRING.png) | ผังเดินสายทั้งระบบ: Pi 5 + USB hub, แขน, มือ, กล้อง, lidar, Mega, รีโมท, relay, มอเตอร์, encoder, ไฟ 5 V (มือ) / 24 V (ฐาน) |
+| [`docs/AR4_ARM_MANUAL.pdf`](docs/AR4_ARM_MANUAL.pdf) · [`AR4_ARM_COMMANDS.md`](docs/AR4_ARM_COMMANDS.md) | Arm manual: `arm` commands, MoveIt, remote, calibrate, troubleshooting |
+| [`docs/ARM_TRAY_PICK.md`](docs/ARM_TRAY_PICK.md) | Joint zero trim, tray teaching and picking, measured results |
+| [`docs/RPS_GAME.md`](docs/RPS_GAME.md) | Rock-paper-scissors game |
+| [`docs/SHOW.md`](docs/SHOW.md) · [`docs/MISSION.md`](docs/MISSION.md) | Tray A → B show, one round at a time (`arm show`, `arm up`) · On-site setup · Event network |
+| [`docs/AMAZINGHAND.md`](docs/AMAZINGHAND.md) | AmazingHand |
+| [`docs/PI_DOCKER.md`](docs/PI_DOCKER.md) | ROS 2 on the Raspberry Pi (Docker) |
+| [`docs/plan.md`](docs/plan.md) · [`docs/roadmap.html`](docs/roadmap.html) | Plan / roadmap |
+| [`docs/power_budget.xlsx`](docs/power_budget.xlsx) · [`docs/wiring_relay_motor_4wd.md`](docs/wiring_relay_motor_4wd.md) | Power budget / base wiring |
+| [`docs/SYSTEM_WIRING.pdf`](docs/SYSTEM_WIRING.pdf) · [`.png`](docs/SYSTEM_WIRING.png) | Full system wiring diagram: Pi 5 + USB hub, arms, hands, camera, lidar, Mega, remote, relays, motors, encoders, 5 V (hands) / 24 V (base) power |

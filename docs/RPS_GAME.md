@@ -1,59 +1,59 @@
-# เกมเป่ายิ้งฉุบ (humanoi_games)
+# Rock-paper-scissors game (humanoi_games)
 
-หุ่นเล่นเป่ายิ้งฉุบกับคน: แขนซ้าย (ติดมือ AmazingHand) + กล้อง Astra บนเสา
+The robot plays rock-paper-scissors with people: left arm (with the AmazingHand) + Astra camera on the mast
 
-1. แขนไปท่าตั้ง `rps_ready` (ท่าที่สอนเอง) มือกำหลวมๆ นิ้วกาง (ท่า `windup`)
-2. ข้อ 1 ยกขึ้น-ลง 3 ครั้ง = เป่า - ยิ้ง - ฉุบ (ราว 8.6 วินาที ที่ 5°)
-3. จังหวะ "ฉุบ" มือออกท่าที่สุ่มไว้: ค้อน (กำสุด) / กระดาษ / กรรไกร
-4. กล้องดูมือผู้เล่น 1.2 วินาทีหลัง "ฉุบ" แล้วตัดสิน — แขนไปท่าโชว์ให้ถึงก่อน แล้วมือค่อยทำท่า
-   - ผู้เล่นชนะ → แขนไป `victory_pose` → มือชูนิ้วโป้ง (ไลค์)
-   - ผู้เล่นแพ้ → แขนไป `lose_pose` → มือส่ายนิ้ว (nonono)
-   - เสมอ → เป่าใหม่ (ไม่เกิน 2 ครั้ง)
-   - ไม่เห็นมือ → ส่ายนิ้ว
-   - ท่าโชว์ที่ยังไม่ได้สอน = แขนค้างที่ท่าตั้ง มือทำท่าเหมือนเดิม
-5. ค้างท่า 3 วินาที แล้วแบมือ แล้ว**แขนกลับท่าตั้งผ่าน move_readyP1 → move_readyP2 → rps_ready**
-   (`return_moves`) — ไม่เหวี่ยงตรงๆ เพราะข้อ 1 รับน้ำหนักทั้งแขนแบบนั้นไม่ไหว
-   (ตอนเริ่มเกม ถ้าแขนอยู่ห่างท่าตั้งเกิน 5° ก็เดินทางนี้ก่อนเหมือนกัน)
-6. **ผู้เล่นชูนิ้วชี้ 1 นิ้วค้างไว้ราว 1 วินาที = เล่นตาใหม่** — รอ 1 วินาที แล้วเป่า วนไปเรื่อยๆ
-   (รอนิ้วชี้ได้ 60 วินาทีหลังจบเกม เกินนั้นต้องสั่ง `arm rps play` ใหม่ · ชูแวบเดียวไม่นับ)
+1. The arm goes to the ready pose `rps_ready` (a taught pose), hand in a loose fist with fingers spread (gesture `windup`)
+2. J1 lifts up and down 3 times = the "rock - paper - scissors" count (about 8.6 seconds at 5°)
+3. On the "shoot" beat the hand throws its randomly chosen gesture: rock (full fist) / paper / scissors
+4. The camera watches the player's hand for 1.2 seconds after "shoot", then judges — the arm reaches the show pose first, then the hand makes its gesture
+   - Player wins → arm to `victory_pose` → hand gives a thumbs-up (like)
+   - Player loses → arm to `lose_pose` → hand wags a finger (nonono)
+   - Draw → play again (at most 2 times)
+   - No hand seen → finger wag
+   - A show pose that hasn't been taught = the arm stays at the ready pose, the hand gestures as usual
+5. Holds the pose 3 seconds, opens the hand, then **the arm returns to the ready pose via move_readyP1 → move_readyP2 → rps_ready**
+   (`return_moves`) — it doesn't swing straight back, because J1 can't handle the whole arm's weight that way
+   (at game start, if the arm is more than 5° from the ready pose, it takes this route first too)
+6. **Player holds up one index finger for about 1 second = new round** — waits 1 second, then starts the count, and so on
+   (it waits 60 seconds for the index finger after a game ends; after that, run `arm rps play` again · a quick flash doesn't count)
 
-## ตั้งค่าครั้งแรก
+## First-time setup
 
-**สอนท่า** (เปิด `arm start` + `arm moveit` จัดท่าแล้วสอน):
-
-```bash
-arm teach left rps_ready    # จำเป็น — ท่าตั้งก่อนเป่า ให้มืออยู่หน้ากล้อง ยื่นไปข้างหน้า
-arm teach left victory_pose # ไม่บังคับ — ท่าแขนตอนผู้เล่นชนะ (ชูนิ้วโป้ง) ไม่มี = แขนค้างที่ท่าตั้ง
-arm teach left lose_pose    # ไม่บังคับ — ท่าแขนตอนผู้เล่นแพ้ (ส่ายนิ้ว)
-```
-
-ทิศ "ขึ้น" ของข้อ 1 เกมคำนวณเองจากท่าตั้ง (แขนติดข้างเสา แกนข้อ 1 นอนขวาง ทิศขึ้นจึงขึ้นกับท่า)
-— log บอก เช่น `ยกขึ้น = ข้อ 1 +8° (มือขึ้นราว 4.6 ซม.)` ถ้าขึ้นไม่ถึง 2 ซม. แปลว่ามือเกือบอยู่บนแนวแกนข้อ 1
-ให้สอนท่าตั้งใหม่ให้มือยื่นไปข้างหน้ามากขึ้น
-
-**มือ AmazingHand → Pi:** Waveshare Bus Servo Adapter (A) เสียบ USB เข้า Pi (เกมหาเอง: CH343 `1a86:55d3`)
-- ไฟเซอร์โว **ห้ามเกิน 7.4 V** — โหนดมือเช็กเองก่อนเปิดแรงบิดทุกครั้ง: ต้องครบ ID 1-8 และไฟ 4.8-7.4 V
-  ไม่ผ่าน = ไม่ขยับ บอกเหตุผลใน log
-- ปิดโปรแกรมอื่นที่ใช้พอร์ตมือก่อน (tools\\*.py, robot_hand.py) — เปิดพอร์ตได้ทีละโปรแกรม
-
-**คาลิเบรตนิ้ว (ครั้งแรก / ท่ามือดูแปลก):** ทีละนิ้ว ตั้งแค่ 3 ค่า — แบสุด, กำสุด, เอียง
+**Teach the poses** (start `arm start` + `arm moveit`, set the pose, then teach):
 
 ```bash
-arm hand-calibrate           # ปิดเกมก่อน (Ctrl+C ที่หน้าต่าง arm rps) — ใช้พอร์ตมือเดียวกัน
-arm hand-calibrate --reset   # เริ่มใหม่จากค่าเดโม (ค่าเดิมเปลี่ยนชื่อเป็น .bak-<เวลา> ไม่ลบ)
+arm teach left rps_ready    # required — ready pose before the count, hand in front of the camera, reaching forward
+arm teach left victory_pose # optional — arm pose when the player wins (thumbs-up); missing = arm stays at the ready pose
+arm teach left lose_pose    # optional — arm pose when the player loses (finger wag)
 ```
 
-1. เริ่มที่**ท่าแบสุด**: `+` / `-` แบมากขึ้น/น้อยลง · `l` / `r` เอียงจนนิ้วตั้งตรง ไม่เอียงข้าง
-2. กด `c` ไป**ท่ากำสุด**: `+` / `-` กำมากขึ้น/น้อยลง จนปลายนิ้วแตะฝ่ามือพอดี (servo ครางค้าง = เกิน กด `-`)
-3. กด `n` ไปนิ้วถัดไป (บันทึกให้) — ชี้ → กลาง → นาง → โป้ง · `o` กลับไปดูแบสุด · `q` บันทึกแล้วออก · `x` ออกไม่บันทึก
+The game works out J1's "up" direction itself from the ready pose (the arm is mounted on the side of the mast with the J1 axis horizontal, so "up" depends on the pose)
+— the log shows it, e.g. `lift = J1 +8° (hand rises ~4.6 cm)`; if it rises less than 2 cm the hand is almost on the J1 axis,
+so reteach the ready pose with the hand reaching further forward
 
-ใส่ตัวเลขต่อท้ายได้ (`+5`, `l3`) · นิ้วอื่นกำไว้ระหว่างตั้ง
-เกมใช้ค่าเหล่านี้ทุกท่า: ค้อน = กำสุด, กระดาษ = แบสุด, ตอนง้าง = กึ่งกลาง, นิ้วที่พับในท่าอื่น = กำสุด,
-ท่า V / ชี้นิ้ว = แบสุด + กางเพิ่ม · ค่าเก็บที่ `ros2_ws/src/humanoi_games/config/middle_pos.json` บน Pi
-(ไฟล์นี้อยู่บน Pi เท่านั้น ก่อน commit ให้ดึงกลับมา PC เหมือน programs.yaml) · นิ้วหลวม/มีระยะฟรี ขันให้แน่นก่อนคาลิเบรต
+**AmazingHand → Pi:** Waveshare Bus Servo Adapter (A) plugged into the Pi via USB (the game finds it: CH343 `1a86:55d3`)
+- Servo power **must not exceed 7.4 V** — the hand node checks before enabling torque every time: IDs 1-8 must all be present with 4.8-7.4 V supply
+  Failing = no motion, with the reason in the log
+- Close any other program using the hand port first (tools\\*.py, robot_hand.py) — only one program can open the port at a time
 
-**ไลบรารีใน container บน Pi** (อยู่ใน `docker/Dockerfile` แล้ว — build image ใหม่ครั้งหน้าจะมีเอง
-ถ้ายังไม่ได้ build ใหม่ ลงใน container ที่รันอยู่ได้เลย หายเมื่อสร้าง container ใหม่):
+**Finger calibration (first time / gestures look odd):** one finger at a time, only 3 values — fully open, fully closed, tilt
+
+```bash
+arm hand-calibrate           # close the game first (Ctrl+C in the arm rps window) — same hand port
+arm hand-calibrate --reset   # start over from the demo values (old file renamed to .bak-<time>, not deleted)
+```
+
+1. Start at the **fully open pose**: `+` / `-` open more/less · `l` / `r` tilt until the finger is straight, not leaning sideways
+2. Press `c` for the **fully closed pose**: `+` / `-` close more/less until the fingertip just touches the palm (servo keeps whining = too far, press `-`)
+3. Press `n` for the next finger (saves for you) — index → middle → ring → thumb · `o` back to fully open · `q` save and quit · `x` quit without saving
+
+You can append a number (`+5`, `l3`) · the other fingers stay closed while adjusting
+The game uses these values for every gesture: rock = fully closed, paper = fully open, wind-up = half, fingers folded in other gestures = fully closed,
+V / pointing = fully open + extra spread · values are stored in `ros2_ws/src/humanoi_games/config/middle_pos.json` on the Pi
+(this file exists only on the Pi; pull it back to the PC before committing, like programs.yaml) · loose fingers/free play: tighten them before calibrating
+
+**Libraries in the container on the Pi** (already in `docker/Dockerfile` — the next image rebuild will include them;
+until then, install them into the running container; they're lost when the container is recreated):
 
 ```bash
 docker exec humanoi_ros bash -c 'apt-get update && apt-get install -y --no-install-recommends python3-pip python3-matplotlib \
@@ -61,95 +61,95 @@ docker exec humanoi_ros bash -c 'apt-get update && apt-get install -y --no-insta
   && pip3 install --break-system-packages --no-deps mediapipe==1.1.1 "absl-py~=2.3" "flatbuffers~=25.9" certifi'
 ```
 
-`--no-deps` สำคัญ: ถ้าไม่ใส่ mediapipe จะลาก numpy 2 มาทับของ ROS แล้วโหนดอื่นพัง
-(container ที่รันอยู่บน Pi ลงครบแล้วเมื่อ 20 ต.ค. — numpy 1.26.4 / cv2 4.6.0 เหมือนเดิม)
+`--no-deps` matters: without it mediapipe pulls in numpy 2 over ROS's copy and other nodes break
+(the running container on the Pi was fully installed on 20 Oct — numpy 1.26.4 / cv2 4.6.0 unchanged)
 
-## เล่น
+## Playing
 
 ```bash
-arm start                 # หน้าต่าง 1 — ระบบแขน (ห้ามเปิด arm player พร้อมกัน: สั่งแขนเดียวกัน)
-arm rps                   # หน้าต่าง 2 — เปิดเกม (เกม + มือ + ตา + กล้อง ถ้ากล้องยังไม่เปิด)
-arm rps play              # หน้าต่าง 3 — เล่นตาแรก รอจนจบแล้วบอกผล (ตาต่อไป: ผู้เล่นชูนิ้วชี้)
-arm rps stop              # หยุดกลางคัน · หยุดฉุกเฉิน = ปิดสวิตช์ไฟแขน
+arm start                 # window 1 — arm system (never run arm player at the same time: same arm)
+arm rps                   # window 2 — start the game (game + hand + vision + camera if it isn't running)
+arm rps play              # window 3 — play the first round, waits until done and reports the result (next rounds: player holds up an index finger)
+arm rps stop              # stop mid-game · emergency stop = switch off arm power
 ```
 
-ผู้เล่นยื่นมือให้กล้องบนเสาเห็น (เหนือโต๊ะหน้าหุ่น) แล้วออกท่าตอน "ฉุบ" ค้างไว้ราว 2 วินาที
-- กรรไกร = ชี้ + กลางเหยียด นาง + ก้อยพับ (นิ้วโป้งไม่นับ)
-- ชูนิ้วชี้อย่างเดียว = เล่นใหม่ (ภาพใน Foxglove ขึ้น `ONE (play again)`)
-- ดูว่ากล้องเห็นอะไร: Foxglove → Image panel → `/rps/vision/image/compressed`
-- **จอให้ผู้เล่น/คนดู:** Foxglove → Image panel → `/rps/hud/image/compressed` (โหนด `rps_hud` เปิดมากับ `arm rps`)
-  ROUND BEGIN → นับ 3-2-1 ตามจังหวะแขนจริง (+ แถบเวลา) → SHOOT! + ท่าหุ่น → YOU WIN! / YOU LOSE / DRAW! / NO HAND SEEN
-  (หุ่น vs ผู้เล่น) → PLAY AGAIN? นับถอยหลังวินาทีที่เหลือ (บอกด้วยถ้าเห็นนิ้วชี้แล้ว) → TIME OUT · คะแนนสะสมมุมขวาบน
-  (นับตั้งแต่เปิดเกม) · ตัวหนังสืออังกฤษ (container ไม่มีฟอนต์ไทย) · วาดเฉพาะตอนมีคนเปิดดู
-  - แนะนำ: Foxglove เปิด 2 panel — HUD เต็มจอฝั่งผู้เล่น, ภาพกล้อง (`/rps/vision/...`) ไว้ดูว่าอ่านมือถูกไหม
+The player holds a hand where the mast camera can see it (above the table in front of the robot) and throws on "shoot", holding it for about 2 seconds
+- Scissors = index + middle extended, ring + pinky folded (thumb doesn't count)
+- Index finger only = play again (the Foxglove image shows `ONE (play again)`)
+- See what the camera sees: Foxglove → Image panel → `/rps/vision/image/compressed`
+- **Screen for players/audience:** Foxglove → Image panel → `/rps/hud/image/compressed` (the `rps_hud` node starts with `arm rps`)
+  ROUND BEGIN → 3-2-1 count in time with the real arm (+ time bar) → SHOOT! + robot's gesture → YOU WIN! / YOU LOSE / DRAW! / NO HAND SEEN
+  (robot vs player) → PLAY AGAIN? counting down the remaining seconds (also shows when an index finger is seen) → TIME OUT · running score in the top right
+  (since the game started) · English text (the container has no Thai font) · drawn only while someone is viewing
+  - Recommended: open 2 panels in Foxglove — the HUD full-screen on the player side, and the camera image (`/rps/vision/...`) to check the hand is read correctly
 
-**ทดสอบโดยไม่มีกล้อง/มือ:**
+**Testing without the camera/hand:**
 
 ```bash
-arm rps random            # สุ่มท่าแทนผู้เล่น
-arm rps camera pump_deg:=4   # ปรับค่าได้ตอนเปิดเกม (ชื่อ:=ค่า ของตารางด้านล่าง ที่เป็น launch arg)
-arm rps random nohand     # + ไม่ต่อมือ (log ท่าแทน)
-arm rps topic             # ส่งท่าผู้เล่นเอง (อีกหน้าต่าง):
+arm rps random            # random gestures in place of the player
+arm rps camera pump_deg:=4   # values can be set when starting the game (name:=value from the table below, for launch args)
+arm rps random nohand     # + no hand attached (logs the gesture instead)
+arm rps topic             # send the player's gesture yourself (another window):
 ros2 topic pub -r 10 /rps/player_gesture std_msgs/msg/String "{data: paper}"
 ```
 
-**บน PC (WSL):** `arm start sim` แล้ว `arm rps random` / `arm rps topic` — มือเป็นแบบจำลองเสมอ
-(กล้องกับมือจริงต่อฝั่ง Windows WSL มองไม่เห็น) ครั้งแรก build ก่อน:
+**On a PC (WSL):** `arm start sim`, then `arm rps random` / `arm rps topic` — the hand is always simulated
+(the real camera and hand connect on the Windows side, which WSL can't see). Build first the first time:
 `cd /mnt/c/Users/User/Desktop/Humanoi/ros2_ws && colcon build --symlink-install --packages-select humanoi_games`
 
-## เรียกเล่นจากอย่างอื่น (ยังไม่ได้เลือกวิธี)
+## Triggering a round from elsewhere (method not chosen yet)
 
-อะไรก็ได้ที่ส่งข้อความ `/rps/play` (`std_msgs/msg/Empty`) ได้:
+Anything that can send a `/rps/play` message (`std_msgs/msg/Empty`):
 
-| วิธี | ทำยังไง |
+| Method | How |
 |---|---|
-| พิมพ์คำสั่ง | `arm rps play` หรือ `ros2 topic pub --once /rps/play std_msgs/msg/Empty "{}"` |
-| Foxglove | Publish panel → topic `/rps/play`, schema `std_msgs/msg/Empty`, ข้อความ `{}` → กดปุ่ม |
-| สวิตช์รีโมท FlySky | ให้ `rc_arm_trigger` ส่ง `/rps/play` แทน `/arm/run` (ยังไม่ได้ทำ) |
-| ปุ่มกด / เสียง / หน้าเว็บ | โหนดเล็กๆ ที่ publish `/rps/play` |
+| Command | `arm rps play` or `ros2 topic pub --once /rps/play std_msgs/msg/Empty "{}"` |
+| Foxglove | Publish panel → topic `/rps/play`, schema `std_msgs/msg/Empty`, message `{}` → press the button |
+| FlySky remote switch | Have `rc_arm_trigger` send `/rps/play` instead of `/arm/run` (not done yet) |
+| Button / voice / web page | A small node that publishes `/rps/play` |
 
-ฟังผล: `/rps/result` = `"<ท่าหุ่น>:<ท่าผู้เล่น|none>:<ผล>"` (ผล = `player_win` `robot_win` `draw` `no_player`
-`stopped` `error:...`) · จังหวะระหว่างเล่น: `/rps/state` = `ready` `pump:<ตา>:<เวลาจังหวะ,...>` `beat:1..3` `reveal:<ท่า>` `result:<ผล>:<หุ่น>:<ผู้เล่น>` `pose:<ท่า>` `return:<ท่า>` `waiting_replay:<วินาที>` `idle`
-— ไว้ต่อเสียงพูด "เป่า-ยิ้ง-ฉุบ" หรือจอแสดงผลในอนาคต
+Results: `/rps/result` = `"<robot gesture>:<player gesture|none>:<outcome>"` (outcome = `player_win` `robot_win` `draw` `no_player`
+`stopped` `error:...`) · in-game timing: `/rps/state` = `ready` `pump:<round>:<beat times,...>` `beat:1..3` `reveal:<gesture>` `result:<outcome>:<robot>:<player>` `pose:<pose>` `return:<pose>` `waiting_replay:<seconds>` `idle`
+— for hooking up a spoken "rock, paper, scissors" or a display in the future
 
-## ปรับแต่ง (พารามิเตอร์ของ rps_game)
+## Tuning (rps_game parameters)
 
-| พารามิเตอร์ | ค่าเริ่ม | ความหมาย |
+| Parameter | Default | Meaning |
 |---|---|---|
-| `pump_deg` | 5.0 | ข้อ 1 ยกกี่องศา — 8° = 11.6 วินาที, 5° = 8.6, 4° = 7.7, 3° = 6.7 (มือยกราว 0.6 ซม./องศา) |
-| `pump_count` | 3 | ขยับขึ้นลงกี่ครั้ง (launch arg ได้) |
-| `pump_speed` / `pump_accel` | 0.19 / 0.17 | rad/s, rad/s² — เพดานคือเฟิร์มแวร์ (เร่งได้ 10°/s² = 0.1745) สั่งเกินก็ไม่เร็วขึ้น แขนแค่ตามหลัง |
-| `auto_up` | true | เลือกทิศข้อ 1 ให้มือขึ้นเอง (false = ใช้เครื่องหมายของ pump_deg) |
-| `hand_lead` | 0.4 | สั่งมือออกท่าก่อน "ฉุบ" กี่วินาที |
-| `settle` / `player_window` | 0.2 / 1.2 | รอมือผู้เล่นนิ่ง / นับท่ากี่วินาที |
-| `windup_gesture` | windup | ท่ามือตอนง้าง (กำหลวมๆ — ต่างจากค้อนที่กำสุด) |
-| `min_votes` | 4 | ต้องเห็นมือกี่เฟรม |
-| `max_draws` | 2 | เสมอแล้วเป่าใหม่ได้กี่ครั้ง |
-| `react_hold` | 3.0 | ค้างท่าโชว์กี่วินาที |
-| `player_win_moves` | `victory_pose` | ท่าแขนตอนผู้เล่นชนะ (มือชูโป้ง) — ชื่อท่าเรียงกันคั่นเว้นวรรค ไปทีละท่า (ท่าที่ไม่ได้สอนข้ามไป) |
-| `robot_win_moves` | `lose_pose` | ท่าแขนตอนผู้เล่นแพ้ (มือส่ายนิ้ว) |
-| `show_speed` / `show_accel` | 0.19 / 0.17 | ท่าโชว์ที่ห่างกันไม่เกิน `show_fast_max_deg` (45°) ขยับด้วยเพดาน 0.19 = ความเร็ว J1 ตอน calibrate (แกว่ง 39° ครั้งละ ~4.7 s · เดิม 0.22 ก่อนบอร์ดจำกัด J1 ที่ 11.25°/s) |
-| `return_moves` | `move_readyP1 move_readyP2` | ท่าที่เดินผ่านก่อนเข้าท่าตั้ง (คั่นเว้นวรรค ต้องสอนครบ) |
-| `near_deg` | 5.0 | ห่างท่าตั้งไม่เกินนี้ไปตรงๆ ได้ ไม่ต้องเดินผ่าน return_moves |
-| `start_delay` | 1.0 | ถึงท่าตั้งแล้วรอกี่วินาทีก่อนเป่า |
-| `replay_hold` | 0.8 | ต้องชูนิ้วชี้ค้างกี่วินาทีถึงจะเล่นใหม่ |
-| `replay_timeout` | 60 | จบเกมแล้วรอนิ้วชี้กี่วินาที, 0 = รอตลอด (launch arg ได้) |
-| `robot_choice` | random | บังคับท่าหุ่น rock/paper/scissors (ทดสอบ/โชว์ — launch arg ได้) |
+| `pump_deg` | 5.0 | How many degrees J1 lifts — 8° = 11.6 seconds, 5° = 8.6, 4° = 7.7, 3° = 6.7 (hand rises about 0.6 cm/degree) |
+| `pump_count` | 3 | How many up-down beats (also a launch arg) |
+| `pump_speed` / `pump_accel` | 0.19 / 0.17 | rad/s, rad/s² — capped by the firmware (max acceleration 10°/s² = 0.1745); commanding more doesn't go faster, the arm just lags |
+| `auto_up` | true | Pick J1's direction so the hand goes up automatically (false = use the sign of pump_deg) |
+| `hand_lead` | 0.4 | How many seconds before "shoot" to command the hand gesture |
+| `settle` / `player_window` | 0.2 / 1.2 | Wait for the player's hand to settle / how many seconds to count the gesture |
+| `windup_gesture` | windup | Hand gesture during the wind-up (loose fist — unlike rock, which is a full fist) |
+| `min_votes` | 4 | How many frames the hand must be seen in |
+| `max_draws` | 2 | How many replays after a draw |
+| `react_hold` | 3.0 | How many seconds to hold the show pose |
+| `player_win_moves` | `victory_pose` | Arm poses when the player wins (thumbs-up) — space-separated pose names, visited in order (untaught poses are skipped) |
+| `robot_win_moves` | `lose_pose` | Arm poses when the player loses (finger wag) |
+| `show_speed` / `show_accel` | 0.19 / 0.17 | Show poses no more than `show_fast_max_deg` (45°) apart move at the 0.19 cap = J1's calibration speed (a 39° swing takes ~4.7 s · was 0.22 before the board limited J1 to 11.25°/s) |
+| `return_moves` | `move_readyP1 move_readyP2` | Poses passed through before entering the ready pose (space-separated, all must be taught) |
+| `near_deg` | 5.0 | Within this distance of the ready pose, go straight there without passing through return_moves |
+| `start_delay` | 1.0 | Seconds to wait at the ready pose before the count |
+| `replay_hold` | 0.8 | How many seconds the index finger must be held up to play again |
+| `replay_timeout` | 60 | Seconds to wait for the index finger after a game ends, 0 = wait forever (also a launch arg) |
+| `robot_choice` | random | Force the robot's gesture rock/paper/scissors (testing/show — also a launch arg) |
 
-ท่ามือ (องศาของ servo ต่อนิ้ว) แก้ที่ `humanoi_games/hand_poses.py` — ระบบเดียวกับเดโมของ Pollen
-(แต่ละนิ้ว = (ป้ายงอ, กางเพิ่ม): `C` กำสุด, `O` แบสุด, `L` กึ่งกลาง — ค่าของแต่ละนิ้วจาก `arm hand-calibrate`) · MiddlePos ยังเป็นค่าของเดโม (มือนี้ยังไม่ได้คาลิเบรต)
+Hand gestures (servo degrees per finger) are edited in `humanoi_games/hand_poses.py` — the same system as the Pollen demo
+(each finger = (curl label, extra spread): `C` fully closed, `O` fully open, `L` half — each finger's values come from `arm hand-calibrate`) · MiddlePos is still the demo values (this hand isn't calibrated yet)
 
-## ข้อควรรู้
+## Notes
 
-- เส้นทางขยับไกลๆ ใช้โปรไฟล์นุ่ม (0.19 rad/s, 0.08 rad/s²) เหมือน `arm run` — จากท่าตั้งไปท่าโชว์ (~106° ที่ข้อ 1)
-  ยังไปตรงๆ ถ้าอยากให้ขาไปเดินผ่านท่ากลางด้วย บอกได้ (ทำแบบ return_moves)
+- Long moves use the soft profile (0.19 rad/s, 0.08 rad/s²) like `arm run` — from the ready pose to a show pose (~106° on J1)
+  it still goes directly; if you want the outbound leg to pass through intermediate poses too, ask (same approach as return_moves)
 
-- ความเร็วเป่าถูกจำกัดที่เฟิร์มแวร์ (`JOINT_MAX_ACCEL` 10°/s² ทุกข้อใน AR4_ROS2_seq) เวลาลดตามรากที่สองของระยะ
-  — เร็วกว่านี้ต้องเพิ่มค่าในเฟิร์มแวร์แล้วแฟลชใหม่ ระวังสายพาน J1 (แบกน้ำหนักแขนทั้งแขน เคยรูด)
+- Count speed is limited by the firmware (`JOINT_MAX_ACCEL` 10°/s² on every joint in AR4_ROS2_seq); time falls with the square root of the distance
+  — going faster means raising the firmware value and reflashing; watch the J1 belt (it carries the whole arm's weight and has slipped before)
 
-- แขนสั่งตรงเข้า `left_arm_controller` เหมือน `arm run` — ไม่ผ่าน MoveIt ไม่เช็คการชน
-- ความเร็ว/ความเร่งข้อ 1 ต่ำกว่าที่เฟิร์มแวร์ทำได้ (สายพาน J1 เคยรูดตอนแขนยื่นไกลแล้วกระชาก)
-  — ลองครั้งแรกด้วยท่าตั้งที่แขนไม่ยื่นไกล
-- โหนดมือปลดแรงบิดตอนปิด (นิ้วอ่อนลงเป็นกำ)
-- แยกท่ามือผู้เล่นแบบนับนิ้วเหยียด (แบบเดียวกับ `Fun thing\robot_hand.py`) — มือหันข้าง/บังกันอาจอ่านผิด
-  เกมโหวตหลายเฟรม ถ้าไม่ชัดจะนับเป็น "ไม่เห็นมือ"
+- The arm is commanded directly through `left_arm_controller` like `arm run` — no MoveIt, no collision checking
+- J1 speed/acceleration are lower than the firmware allows (the J1 belt slipped once when the arm was reaching far and jerked)
+  — try it the first time with a ready pose that doesn't reach far
+- The hand node releases torque when it shuts down (fingers go limp into a fist)
+- The player's gesture is classified by counting extended fingers (same as `Fun thing\robot_hand.py`) — a sideways or overlapping hand may be misread;
+  the game votes over several frames, and if it's unclear it counts as "no hand seen"

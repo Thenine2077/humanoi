@@ -1,15 +1,15 @@
-"""เกมเป่ายิ้งฉุบ: rps_game + มือ (amazinghand_node) + ตาดูมือผู้เล่น (rps_vision + กล้อง Astra)
+"""Rock-paper-scissors game: rps_game + hand (amazinghand_node) + eyes that read the player's hand (rps_vision + Astra camera)
 
-ระบบแขนต้องเปิดอยู่ก่อน (arm start / arm start sim) และสอนท่าตั้งไว้แล้ว (arm teach left rps_ready)
+The arm system must already be running (arm start / arm start sim) with the ready pose taught (arm teach left rps_ready)
 
-  ros2 launch humanoi_games rps.launch.py                                # ของจริงทั้งหมด
-  ros2 launch humanoi_games rps.launch.py player:=random hand:=false     # ทดสอบ: ไม่มีกล้อง ไม่มีมือ
-  ros2 launch humanoi_games rps.launch.py camera:=false                  # กล้องเปิดอยู่แล้วจากที่อื่น (เช่น yolo)
-  ros2 topic pub --once /rps/play std_msgs/msg/Empty "{}"                # เล่น 1 ตา
+  ros2 launch humanoi_games rps.launch.py                                # everything real
+  ros2 launch humanoi_games rps.launch.py player:=random hand:=false     # test: no camera, no hand
+  ros2 launch humanoi_games rps.launch.py camera:=false                  # camera already running elsewhere (e.g. yolo)
+  ros2 topic pub --once /rps/play std_msgs/msg/Empty "{}"                # play 1 round
 
-  player:=camera  ดูมือผู้เล่นจากกล้อง (ค่าเริ่ม) · random = สุ่มแทนผู้เล่น · topic = ไม่เปิดตา รอข้อความ
-                  /rps/player_gesture จากที่อื่น (เช่นพิมพ์เอง: ros2 topic pub -r 5 /rps/player_gesture ...)
-  hand:=false     ไม่ต่อมือจริง (amazinghand_node แบบ dry_run แค่ log ท่า)
+  player:=camera  read the player's hand from the camera (default) · random = random stand-in for the player · topic = no eyes, waits for
+                  /rps/player_gesture messages from elsewhere (e.g. typed by hand: ros2 topic pub -r 5 /rps/player_gesture ...)
+  hand:=false     no real hand (amazinghand_node in dry_run, only logs gestures)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
@@ -20,17 +20,17 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 ARGS = {
-    "arm": ("left", "แขนที่ติดมือ"),
+    "arm": ("left", "arm that has the hand"),
     "player": ("camera", "camera | random | topic"),
-    "camera": ("true", "เปิดกล้อง Astra ด้วย (false ถ้าเปิดอยู่แล้ว) — ใช้เฉพาะ player:=camera"),
-    "hand": ("true", "false = ไม่ต่อมือจริง"),
-    "hand_port": ("auto", "พอร์ตมือ (auto = บอร์ดของแขนนี้ตาม hand_boards.yaml / ไม่มีไฟล์ = หาเอง)"),
-    "hand_side": ("auto", "ชุดมือ right/left — auto = ตาม hand_boards.yaml / arm hand-side"),
-    "ready_pose": ("rps_ready", "ท่าตั้งก่อนเป่า"),
-    "pump_deg": ("5.0", "ข้อ 1 ยกกี่องศา (8° = 11.6 วินาที, 5° = 8.6, 4° = 7.7, 3° = 6.7)"),
-    "pump_count": ("3", "ขยับขึ้นลงกี่ครั้ง"),
-    "robot_choice": ("random", "random | rock | paper | scissors (บังคับท่าหุ่น ไว้ทดสอบ/โชว์)"),
-    "replay_timeout": ("60.0", "จบเกมแล้วรอนิ้วชี้ (= เล่นใหม่) กี่วินาที — 0 = รอตลอด"),
+    "camera": ("true", "also start the Astra camera (false if it's already running) — only for player:=camera"),
+    "hand": ("true", "false = no real hand"),
+    "hand_port": ("auto", "hand port (auto = this arm's board per hand_boards.yaml / no file = find it automatically)"),
+    "hand_side": ("auto", "hand kit right/left — auto = per hand_boards.yaml / arm hand-side"),
+    "ready_pose": ("rps_ready", "ready pose before the chant"),
+    "pump_deg": ("5.0", "how many degrees joint 1 lifts (8° = 11.6 s, 5° = 8.6, 4° = 7.7, 3° = 6.7)"),
+    "pump_count": ("3", "how many up-down strokes"),
+    "robot_choice": ("random", "random | rock | paper | scissors (forces the robot's gesture, for testing/shows)"),
+    "replay_timeout": ("60.0", "after the game, how many seconds to wait for a raised index finger (= play again) — 0 = wait forever"),
 }
 
 
@@ -58,7 +58,7 @@ def generate_launch_description():
                 "dry_run": PythonExpression(["'", cfg["hand"], "' != 'true'"]),
             }]),
             Node(package="humanoi_games", executable="rps_vision", output="screen", condition=IfCondition(use_camera)),
-            Node(package="humanoi_games", executable="rps_hud", output="screen"),  # จอสถานะ (Foxglove)
+            Node(package="humanoi_games", executable="rps_hud", output="screen"),  # status screen (Foxglove)
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(camera_launch),
                 condition=IfCondition(PythonExpression([use_camera, " and '", cfg["camera"], "' == 'true'"]))),

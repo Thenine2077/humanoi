@@ -25,8 +25,8 @@
 #pragma comment(lib, "comsuppw.lib")
 #else
 #include <stdlib.h>
-// glibc/GCC รุ่นใหม่ (Ubuntu 24.04) ไม่ได้ include pthread.h ให้ทางอ้อมอีกแล้ว
-// ไฟล์นี้เรียก pthread_mutex_init/lock/unlock ตรงๆ จึงต้องประกาศเอง
+// Newer glibc/GCC (Ubuntu 24.04) no longer pulls in pthread.h indirectly
+// This file calls pthread_mutex_init/lock/unlock directly, so it has to include it itself
 #include <pthread.h>
 #endif
 

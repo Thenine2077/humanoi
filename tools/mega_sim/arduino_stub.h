@@ -1,5 +1,5 @@
-// Arduino API ปลอมพอให้เฟิร์มแวร์ humanoi_base_mega คอมไพล์และรันบน Linux ได้ (ใช้กับ mega_sim.cpp)
-// Serial = pty · millis = นาฬิกาจริง · pulseInLong = ค่ารีโมทจากไฟล์ · digitalWrite = จำสถานะขาไว้
+// Minimal fake Arduino API so the humanoi_base_mega firmware compiles and runs on Linux (used by mega_sim.cpp)
+// Serial = pty · millis = real clock · pulseInLong = RC values from a file · digitalWrite = remembers pin state
 #pragma once
 #include <chrono>
 #include <cmath>
@@ -27,7 +27,7 @@ typedef uint8_t byte;
 #define A14 68
 #define A15 69
 
-// encoder อยู่ port K — ในซิมไม่มีพัลส์ encoder (ค่าคงที่) ISR ไม่ถูกเรียก
+// encoders are on port K — the sim has no encoder pulses (constant values), the ISR is never called
 inline uint8_t PINK = 0xFF;
 inline uint8_t PCMSK2 = 0, PCICR = 0, PCIFR = 0;
 #define PCIF2 2
@@ -43,11 +43,11 @@ inline void interrupts() {}
 
 namespace sim {
 inline int pins[80];
-inline int rc[80];  // ความกว้างพัลส์ (us) ต่อขา — 0 = ไม่มีพัลส์
+inline int rc[80];  // pulse width (us) per pin — 0 = no pulse
 inline std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-void onPulseRead(uint8_t pin);  // mega_sim.cpp: โหลดค่ารีโมทใหม่ตอนอ่าน CH1
+void onPulseRead(uint8_t pin);  // mega_sim.cpp: reloads RC values when CH1 is read
 void onSerialWrite(const char *s, size_t n);
-int serialRead();               // -1 = ไม่มีข้อมูล
+int serialRead();               // -1 = no data
 }  // namespace sim
 
 inline void pinMode(uint8_t, uint8_t) {}
@@ -59,7 +59,7 @@ inline unsigned long millis() {
 inline unsigned long micros() { return millis() * 1000UL; }
 inline void delay(unsigned long ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
-// ตัวรับจริงส่งพัลส์ทุก ~20 ms ต่อช่อง — หน่วงพอให้รอบ loop ใกล้ของจริง ไม่มีพัลส์ = รอนานกว่า (timeout)
+// a real receiver sends a pulse every ~20 ms per channel — delay so loop timing is close to real; no pulse = longer wait (timeout)
 inline unsigned long pulseInLong(uint8_t pin, uint8_t, unsigned long) {
   sim::onPulseRead(pin);
   int v = sim::rc[pin];
