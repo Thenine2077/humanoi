@@ -16,7 +16,9 @@ cd ~/Humanoi || exit 1
 C=humanoi_ros
 IMG=humanoi-ros:jazzy
 PREV=humanoi-ros:jazzy-prev
-NEED_GB=4      # ชั้นที่สร้างใหม่ + เผื่อ (image เดิม 3.6 GB ส่วนใหญ่ใช้ cache ร่วม)
+NEED_GB=8      # BuildKit does NOT reuse the old image as cache = full rebuild (~3.6 GB new image + downloads), 40-60 min
+#               (6 Nov 2026: started from step 2/10 with 6 GB free and was stopped). Newer apt packages than the running
+#               container -> after build, test (arm start sim, arm player, arm rps random) before switch; rollback keeps the old one
 LOG=~/Humanoi/docker_build.log
 
 if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi
