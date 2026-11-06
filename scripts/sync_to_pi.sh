@@ -64,11 +64,16 @@ EX_AR4=("${EX[@]}")
 for p in "${SITE[@]}"; do
   if [[ "$p" == ros2_ws/src/ar_* ]]; then EX_AR4+=(--exclude="${p#ros2_ws/src/}"); else EX+=(--exclude="$p"); fi
 done
+# Files the container wrote (teach, calibrate...) belong to root on the Pi and can't be replaced over SSH —
+# hand them back to the Pi user first (the container is root, so it can; no sudo needed)
+"${SSH[@]}" 'docker exec humanoi_ros chown -R "$(id -u):$(id -g)" /humanoi_ws/src 2>/dev/null \
+  || sudo -n chown -R "$(id -u):$(id -g)" ~/Humanoi/ros2_ws/src 2>/dev/null; true'
+# --no-overwrite-dir: leave existing folders' owner/permissions/times alone
 tar "${EX[@]}" -cf - docker docker-compose.yml scripts ros2_ws/src \
-  | "${SSH[@]}" 'mkdir -p ~/Humanoi && tar -C ~/Humanoi -xf -'
+  | "${SSH[@]}" 'mkdir -p ~/Humanoi && tar -C ~/Humanoi --no-overwrite-dir -xf -'
 # shellcheck disable=SC2086
 tar -C "$AR4_SRC" "${EX_AR4[@]}" -cf - $AR4_PKGS \
-  | "${SSH[@]}" 'mkdir -p ~/Humanoi/ros2_ws/src && tar -C ~/Humanoi/ros2_ws/src -xf -'
+  | "${SSH[@]}" 'mkdir -p ~/Humanoi/ros2_ws/src && tar -C ~/Humanoi/ros2_ws/src --no-overwrite-dir -xf -'
 echo "✓ code sent (Humanoi + arm packages: $AR4_PKGS)"
 
 # 4. Site data allowed to go — the Pi copies being replaced are saved first
@@ -80,7 +85,7 @@ if [ ${#PUSH[@]} -gt 0 ]; then
   done
   tar -C "$TMP/push" -cf - "${PUSH[@]}" | "${SSH[@]}" "cd ~/Humanoi && B=backups/sync-$STAMP && \
     for f in ${PUSH[*]}; do [ -f \"\$f\" ] && mkdir -p \"\$B/\$(dirname \$f)\" && cp -p \"\$f\" \"\$B/\$f\"; done; \
-    tar -xf - && { [ -d \"\$B\" ] && echo \"  Pi copies saved in ~/Humanoi/\$B\" || true; }"
+    tar --no-overwrite-dir -xf - && { [ -d \"\$B\" ] && echo \"  Pi copies saved in ~/Humanoi/\$B\" || true; }"
   echo "✓ site data updated: ${PUSH[*]}"
 fi
 
