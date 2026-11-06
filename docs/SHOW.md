@@ -1,3 +1,24 @@
+# Shows
+
+## Arm + hand demo (`arm up demo`) — no driving
+
+The operator plays a list of arm programs (with hand gestures) and rock-paper-scissors rounds from the RC remote, one per flip.
+
+```
+arm calibrate left                     (and right) — after every arm power-on
+arm check hello wave rps               Pi, container, USB, robot data + the playlist: programs exist, poses inside limits
+arm up demo left hello wave rps        start everything in tmux: lidar, base (RC switches), arm, player, game, remote
+SWB flip down                          play the next item · ignored while one is playing
+SWD flip down                          stop arm + game — the next SWB plays the same item again
+arm down                               stop the set
+```
+
+- The list moves on only when an item finishes OK; after a stop or an error, SWB replays that item
+- `rps` = one game round (the game shares the player's hand controller — start order: player, then `arm rps`)
+- Both arms: `arm up demo both ...` (programs drive both arms + both hands) · status topic `/demo/state`
+- Something went wrong: `arm report "what happened"` → one file with logs, tmux windows and robot data
+- Without `arm up`: `arm player` → `arm rps` (optional) → `arm remote hello wave rps`
+
 # Tray A → B show (`arm show`)
 
 The operator runs the show **one round at a time from the remote**: the robot picks the tray at table A using the camera → folds the arm holding the tray → waits for the operator to confirm →

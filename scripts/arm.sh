@@ -130,6 +130,32 @@ need_player() {
 
 show() { if is_running "$1"; then echo "  ✓ $2"; else echo "  ✗ $2"; fi; }
 
+# Site data = files written / tuned on the robot (scripts/site_data.txt) — arm backup / arm report / arm check
+SITE_LIST="$HOME/Humanoi/scripts/site_data.txt"
+site_files() { grep -vE '^[[:space:]]*(#|$)' "$SITE_LIST" | tr -d '\r'; }
+
+# check_items <item...> — programs exist and every pose is inside the limits (rps = the game) · ✓/✗ per item, exit 1 if any fails
+check_items() {
+  docker exec -i "$C" /entrypoint.sh python3 - "$@" <<'PY'  # -i: the script comes on stdin
+import sys
+from ar_program import programs as P
+data, bad = P.load(P.DEFAULT_FILE), 0
+for item in sys.argv[1:]:
+    if item == "rps":
+        ok = "rps_ready" in data["poses"]["left"]
+        print(f"  {'✓' if ok else '✗'} rps — game" + ("" if ok else ": pose rps_ready not taught (arm teach left rps_ready)"))
+        bad += not ok
+        continue
+    try:
+        steps = P.resolve(data, item)
+        print(f"  ✓ {item} — {len(steps)} steps")
+    except P.ProgramError as exc:
+        print(f"  ✗ {item} — {exc}")
+        bad += 1
+sys.exit(1 if bad else 0)
+PY
+}
+
 rps_result() {  # read "<robot>:<player>:<result>" from /rps/result and print it in plain words
   local line robot player result
   read -r line || { echo "  ? no result within 3 minutes — check the arm rps window"; return; }
@@ -172,6 +198,10 @@ help_text() {
    arm reconnect <left|right>        Restart one arm's controller, no calibrate (one controller dropped out)
    arm moveit                        MoveIt + RViz on the Pi — Planning Group: left_arm / right_arm / both_arms
    arm off                           Stop everything arm-related (including the game)
+   arm check [program|rps ...]       Before a show: Pi, container/image, USB devices, robot data, what runs (nothing moves)
+                                     + programs given = check those exist and every pose is inside the limits
+   arm report ["what happened"]      Bundle check/status/logs/tmux windows/robot data -> ~/Humanoi/reports/*.tar.gz
+   arm backup [list]                 Snapshot taught poses, trims, hand/camera calibration -> ~/Humanoi/backups/
    ! Cutting arm power = J1 drops — support the arm before switching off
 
 ## teach สอน | Teach poses / build programs (any window)
@@ -190,7 +220,8 @@ help_text() {
    arm run <program>                 Play a program, report the result (each step: arms start and arrive together)
    arm goto <left|right> <pose>      One arm to one pose (to edit: goto -> adjust in MoveIt -> teach the same name)
    arm stop                          Stop the program midway (all arms)
-   arm remote [program] [noguard]    RC remote (keeps running): SWB down = play program (default 1) · SWD down = stop
+   arm remote [item ...] [noguard]   RC remote (keeps running): SWB down = play the next item · SWD down = stop all
+                                     item = program name or rps (game round) · moves on only after an item finishes OK
    ! No collision check in run / goto (arms can hit each other too) — try new programs at low speed first
 
 ## log บันทึก debug | Event log (arm slip / crash) — to find which pose causes trouble
@@ -254,12 +285,15 @@ help_text() {
    arm up [left] [show]              Start the full set in tmux: lidar base arm player camera show (default left ab)
                                      none = no show yet (on-site setup) · rerun with a show name = add the show window
                                      Show survives SSH/network drops, RC still works · view: tmux attach -t humanoi
+   arm up demo [left|right|both] <program|rps> ...   Arm + hand demo set in tmux: lidar base arms player (rps) remote
+                                     SWB = next item · SWD = stop (SWB then replays it) · checks the playlist first
    arm down                          Stop the set started by arm up (arms hold pose, power stays on)
    ! Show needs: arm start left + player + tray + base + lidar · base moves only with the arm folded
    ! Shows: always use arm up — in a plain SSH window a network drop kills it and you lose control
 
 ## rps เกม game | Rock-paper-scissors game (docs/RPS_GAME.md — teach the ready pose first: arm teach left rps_ready)
-   arm rps [camera|random] [nohand]  Game (keeps running, instead of arm player) — player's hand from camera / random
+   arm rps [camera|random] [nohand]  Game (keeps running) — player's hand from camera / random · started after
+                                     arm player it shares the player's hand (programs + game from one RC playlist)
                                      Wind-up size: arm rps camera pump_deg:=4 (default 5°)
    arm rps play                      Round 1: J1 pumps 3× → throw → show pose → robot lost: thumbs-up, won: finger wag
                                      Next rounds: player holds up an index finger = play again (as often as you like)
@@ -299,13 +333,14 @@ show_help() {  # $1 = topic (empty = all) — colors only on a terminal (piped/r
 
 cmd="${1:-help}"
 shift || true
-case "$cmd" in help|-h|--help) ;; *) need_container ;; esac  # help needs no container
+case "$cmd" in help|-h|--help|check|report|backup) ;; *) need_container ;; esac  # these work without the container
 
 case "$cmd" in
   status)
+    [ -f "$HOME/Humanoi/DEPLOYED_VERSION" ] && { echo "Code on this Pi:"; sed 's/^/  /' "$HOME/Humanoi/DEPLOYED_VERSION"; }
     echo "Status:"
-    if is_running ros2_control_node; then
-      echo "  (the arm system is using the Teensy ports — see the boards with arm ports after arm off)"
+    if is_running ros2_control_node || is_running ar_calibrate.py; then
+      echo "  (the arm system / calibrate is using the Teensy ports — see the boards with arm ports after arm off)"
     else
       ros ros2 run ar_dual ar_ports.py --list | sed 's/^/  /'
     fi
@@ -519,8 +554,9 @@ EOF
     if is_running "lib/ar_program/arm_program"; then
       echo "✗ program player already running"; exit 1
     fi
-    if is_running "lib/humanoi_games/rps_game"; then
-      echo "✗ game is running (drives the same arm + uses the hand port) — close the arm rps window first"; exit 1
+    if is_running "lib/humanoi_games/amazinghand_node"; then  # arm rps started its own hand controller (same hand port)
+      echo "✗ a hand controller is already running (arm rps started alone) — close the arm rps window first,"
+      echo "  then start arm player first and arm rps after it (the game then shares the player's hand controller)"; exit 1
     fi
     speed=0.19; hand=true
     for a in "$@"; do case "$a" in nohand) hand=false ;; *) speed=$a ;; esac; done
@@ -555,25 +591,29 @@ EOF
     ;;
 
   remote)
-    # SWB down = play program, SWD down = stop arm (see humanoi_base/rc_arm_trigger.py)
-    prog=1; noguard=""
-    for a in "$@"; do if [ "$a" = noguard ]; then noguard=noguard; else prog="$a"; fi; done
+    # SWB down = play the next playlist item (program name or rps), SWD down = stop (see humanoi_base/rc_arm_trigger.py)
+    items=(); noguard=""
+    for a in "$@"; do if [ "$a" = noguard ]; then noguard=noguard; else items+=("$a"); fi; done
+    [ ${#items[@]} -gt 0 ] || items=(1)
+    list="${items[*]}"
     if is_running "lib/humanoi_base/rc_arm_trigger"; then
       echo "✗ RC switch listener already running"; exit 1
     fi
     if ! is_running "lib/ar_program/arm_program"; then
       echo "! program player not running — switches show on screen but the arm won't move (start: arm player)"
     fi
-    echo "SWB down = play program '$prog' · SWD down = stop arm · stop with Ctrl+C"
+    if [[ " $list " == *" rps "* ]] && ! is_running "lib/humanoi_games/rps_game"; then
+      echo "! 'rps' is in the list but the game isn't running — start it after the player: arm rps"
+    fi
+    echo "SWB down = play the next of: $list (moves on only after an item finishes OK) · SWD down = stop · Ctrl+C quits"
     if is_running "lib/humanoi_base/relay_bridge"; then
-      ros_tty ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:="$prog"
+      ros_tty ros2 run humanoi_base rc_arm_trigger --ros-args -p playlist:="$list"
     else
       [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — plug the Mega's USB into the Pi"; exit 1; }
       guard_note "$noguard"
       gp=""; [ -n "$noguard" ] && gp="-p guard.enabled:=false"
       # also start relay_bridge (talks to the Mega) alongside; Ctrl+C stops both
-      ros_tty bash -c "ros2 run humanoi_base relay_bridge --ros-args --params-file $BASE_PARAMS -p port:=$MEGA $gp & \
-        ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:=$prog; kill %1 2>/dev/null"
+      ros_tty bash -c "ros2 run humanoi_base relay_bridge --ros-args --params-file $BASE_PARAMS -p port:=$MEGA $gp &         ros2 run humanoi_base rc_arm_trigger --ros-args -p 'playlist:=$list'; kill %1 2>/dev/null"
     fi
     ;;
 
@@ -706,14 +746,17 @@ EOF
           esac
         done
         is_running ros2_control_node || { echo "✗ start the arm system first (arm start left)"; exit 1; }
-        if is_running "lib/ar_program/arm_program"; then
-          echo "✗ program player is running (drives the same arm + uses the hand port) — close the arm player window first"; exit 1
-        fi
         if is_running "lib/humanoi_games/rps_game"; then echo "✗ game already running — play: arm rps play"; exit 1; fi
+        share=""
+        if is_running "lib/ar_program/arm_program"; then  # player owns the hand port -> the game uses its hand controller
+          share="hand_node:=false"
+          echo "Program player is running → the game shares its hand controller. One thing at a time: don't run a program"
+          echo "  during a game (arm remote / arm up demo take turns for you)"
+        fi
         camera=true; is_running astra_camera && camera=false  # camera already running (e.g. from yolo), don't start it again
         echo "Starting rock-paper-scissors (player: $player · hand: $hand ${extra[*]}) — keep this window open, Ctrl+C stops"
         echo "Play 1 round: arm rps play (another window) · teach the ready pose first: arm teach left rps_ready"
-        ros_tty ros2 launch humanoi_games rps.launch.py player:="$player" hand:="$hand" camera:="$camera" "${extra[@]}"
+        ros_tty ros2 launch humanoi_games rps.launch.py player:="$player" hand:="$hand" camera:="$camera" $share "${extra[@]}"
         ;;
       *)
         cat <<'EOF'
@@ -932,8 +975,6 @@ EOF
   up)  # start the show set in tmux (lidar base arm player camera show) — network / SSH drops don't kill programs, RC control continues
     command -v tmux >/dev/null || { echo "✗ tmux not installed — install once (needs internet): sudo apt install tmux"; exit 1; }
     S=humanoi
-    arm=$(arm_name "${1:-left}"); show_name="${2:-ab}"
-    [ -n "$arm" ] || { echo "Usage: arm up [left|right] [show name | none]   (default: left ab · none = don't start the show yet)"; exit 1; }
     me="bash $(realpath "$0")"
     win() {  # win <name> <arm command...> — when it ends/crashes, the window stays open to read
       local name=$1; shift
@@ -945,6 +986,45 @@ EOF
       for _ in $(seq 1 "$3"); do is_running "$1" && return 0; sleep 1; done
       echo "✗ $2 didn't come up within $3 seconds — check that window: tmux attach -t $S"; return 1
     }
+    if [ "${1:-}" = demo ]; then  # arm + hand demo set: programs (+ the game) played one by one from the RC remote
+      shift
+      which=both; case "${1:-}" in left|right|both) which=$1; shift ;; esac
+      items=("$@")
+      if [ ${#items[@]} -eq 0 ]; then
+        echo "Usage: arm up demo [left|right|both] <program|rps> ...   e.g. arm up demo left hello rps wave"
+        echo "  SWB = next item (moves on only after it finishes OK) · SWD = stop · program names: arm list"; exit 1
+      fi
+      if tmux has-session -t "$S" 2>/dev/null; then echo "Set already running — view: tmux attach -t $S · stop: arm down"; exit 0; fi
+      echo "Checking the playlist..."; check_items "${items[@]}" || { echo "✗ fix the items above first (nothing started)"; exit 1; }
+      [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — the RC switches come through the Mega"; exit 1; }
+      rps=0; [[ " ${items[*]} " == *" rps "* ]] && rps=1
+      echo "Starting the demo set in tmux '$S' (arms: $which · playlist: ${items[*]}):"
+      echo "  lidar → base (RC switches + guard) → arm start → player$([ $rps = 1 ] && echo " → rps game (camera)") → remote"
+      echo " • Arms calibrated (no arm power cut since) · space around the arms clear"
+      echo " • SWB = play the next item · SWD = stop (then SWB plays the same item again) · RC sticks still drive the base"
+      echo " • Watch: tmux attach -t $S (Ctrl+B then n = next window · Ctrl+B then d = detach, keeps running)"
+      read -r -p "Ready? Press Enter (cancel: Ctrl+C) " _
+      win lidar lidar
+      wait_for ldlidar "lidar" 20 || echo "  ! no lidar — the guard then blocks all wheel moves (arms + hands still work)"
+      win base base; wait_for "lib/humanoi_base/relay_bridge" "base" 20 || exit 1
+      if [ "$which" = both ]; then win arms start; else win arms start "$which"; fi
+      for a in left right; do
+        [ "$which" = both ] || [ "$which" = "$a" ] || continue
+        wait_for "__node:=${a}_controller_manager" "$a arm" 40 || exit 1
+      done
+      sleep 8  # the arm controllers load their controllers
+      win player player; wait_for "lib/ar_program/arm_program" "program player" 30 || exit 1
+      if [ $rps = 1 ]; then
+        sleep 3; win rps rps camera; wait_for "lib/humanoi_games/rps_game" "rps game" 40 || exit 1
+      fi
+      win remote remote "${items[@]}"; wait_for "lib/humanoi_base/rc_arm_trigger" "RC switches" 20 || exit 1
+      tmux select-window -t "$S:remote"
+      echo "✓ All up — SWB plays: ${items[*]} · view: tmux attach -t $S · stop the whole set: arm down"
+      exit 0
+    fi
+    arm=$(arm_name "${1:-left}"); show_name="${2:-ab}"
+    [ -n "$arm" ] || { echo "Usage: arm up [left|right] [show name | none]   (default: left ab · none = don't start the show yet)"
+                       echo "       arm up demo [left|right|both] <program|rps> ...   (arm + hand demos from the RC remote)"; exit 1; }
     if tmux has-session -t "$S" 2>/dev/null; then  # already running (e.g. arm up left none during on-site setup) -> add the show
       if [ "$show_name" != none ] && ! tmux list-windows -t "$S" -F '#W' | grep -qx show; then
         win show show "$show_name"
@@ -981,7 +1061,7 @@ EOF
   down)  # stop the show set started with arm up (Ctrl+C per window, reverse order) — arms hold their pose, power stays on
     S=humanoi
     command -v tmux >/dev/null && tmux has-session -t "$S" 2>/dev/null || { echo "No show set running (arm up)"; exit 0; }
-    for w in show tray player arms base lidar; do
+    for w in show remote rps tray player arms base lidar; do
       tmux list-windows -t "$S" -F '#W' | grep -qx "$w" || continue
       echo "Stopping $w ..."
       tmux send-keys -t "$S:$w" C-c
@@ -989,6 +1069,150 @@ EOF
     done
     tmux kill-session -t "$S" 2>/dev/null
     bash "$0" status
+    ;;
+
+  check)  # before a show: everything that has to be right, nothing moves · arm check <program|rps ...> also checks a demo playlist
+    bad=0; H=$HOME/Humanoi
+    pass() { echo "  ✓ $*"; }; fail() { echo "  ✗ $*"; bad=1; }; note() { echo "  ! $*"; }
+    echo "Pi"
+    free=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+    if [ "$free" -ge 2 ]; then pass "disk: ${free} GB free"
+    else fail "disk: only ${free} GB free — see what grew: du -sh ~/Humanoi/* ~/.xsession-errors"; fi
+    if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]; then pass "clock synced ($(date '+%F %H:%M'))"
+    else note "clock not synced (no internet?) — the Pi has no RTC, so log times may be off"; fi
+    thr=$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)
+    case "$thr" in
+      0x0) pass "power: no under-voltage / throttling since boot" ;;
+      "") ;;
+      *) note "power: throttled=$thr since boot (under-voltage?) — check the Pi's PSU and cable" ;;
+    esac
+    temp=$(vcgencmd measure_temp 2>/dev/null | tr -dc 0-9.)
+    if [ -n "$temp" ]; then
+      if awk "BEGIN { exit !($temp < 75) }"; then pass "CPU ${temp}°C"; else note "CPU ${temp}°C — hot, check the fan"; fi
+    fi
+    if command -v tmux >/dev/null; then pass "tmux installed (arm up)"; else fail "tmux missing — sudo apt install tmux (needs internet)"; fi
+    if [ -f "$H/DEPLOYED_VERSION" ]; then pass "code: $(head -1 "$H/DEPLOYED_VERSION" | cut -c1-90)"
+    else note "no DEPLOYED_VERSION — code wasn't sent with the current sync_to_pi.sh yet (version unknown)"; fi
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx humanoi-hotspot; then
+      pass "event hotspot set up (Humanoi-Show)"
+    else note "event hotspot not set up — venue WiFi fails = no way in: bash ~/Humanoi/scripts/show-net.sh hotspot-setup"; fi
+
+    echo "Container"
+    cont=0
+    if ! docker ps --format '{{.Names}}' | grep -qx "$C"; then
+      fail "container $C not running — cd ~/Humanoi && docker compose up -d"
+    else
+      cont=1
+      img=$(docker inspect -f '{{.Config.Image}}' "$C")
+      pass "container up (image $img, built $(docker image inspect -f '{{.Created}}' "$img" | cut -c1-10))"
+      libs='python3 -c "import rustypot, mediapipe" && test -d /opt/ros/jazzy/share/moveit_ros_move_group && command -v teensy_loader_cli'
+      if docker exec "$C" sh -c "$libs" >/dev/null 2>&1; then pass "hand/game libraries, MoveIt, teensy loader present"
+      else fail "libraries missing in the container (rustypot / mediapipe / MoveIt / teensy loader) — bash ~/Humanoi/scripts/rebuild_image.sh build"; fi
+      if docker run --rm --entrypoint sh "$img" -c "$libs" >/dev/null 2>&1; then pass "the image has them too (a re-created container still works)"
+      else note "the IMAGE lacks them (installed into this container by hand) — a re-created container loses them:"
+           note "  bash ~/Humanoi/scripts/rebuild_image.sh build → switch (when nothing runs)"; fi
+      missing=""
+      for d in "$H"/ros2_ws/src/*/; do
+        [ -f "$d/package.xml" ] && [ ! -e "$d/COLCON_IGNORE" ] || continue
+        pkg=$(sed -n 's:.*<name>\(.*\)</name>.*:\1:p' "$d/package.xml" | head -1)
+        [ -d "$H/ros2_ws/install/$pkg" ] || missing="$missing $pkg"
+      done
+      if [ -z "$missing" ]; then pass "workspace built (every package installed)"
+      else fail "not built:$missing — docker exec $C /entrypoint.sh bash -c 'cd /humanoi_ws && colcon build --symlink-install'"; fi
+      p=$(trim_pending) && fail "zero trim of arm $p changed but the board has the old one — arm off → arm zero <arm> → arm start"
+    fi
+
+    echo "USB devices (arm power on for the Teensys)"
+    if [ -e "$MEGA" ]; then pass "Mega (wheels + RC switches)"; else fail "Mega not found — the RC switches and wheels need it"; fi
+    if ls /dev/serial/by-id/*CP210* >/dev/null 2>&1; then pass "lidar"; else note "lidar not found — the guard blocks all wheel moves without it"; fi
+    nt=$(lsusb 2>/dev/null | grep -ci "16c0:0483")
+    if [ "$nt" -ge 1 ]; then pass "Teensy boards: $nt"; else fail "no Teensy board — arm power on? (plug USB only with arm power OFF)"; fi
+    if [ $cont = 1 ] && [ "$nt" -ge 1 ]; then
+      if is_running ros2_control_node || is_running ar_calibrate.py || is_running ar_ports.py; then echo "    (board names not read — the arm system / calibrate is using the boards)"
+      else ros ros2 run ar_dual ar_ports.py --list 2>&1 | sed 's/^/    /'; fi
+    fi
+    if lsusb 2>/dev/null | grep -qi "2bc5:"; then pass "Astra camera"; else note "Astra camera not found (rps camera / tray need it)"; fi
+    boards="$H/ros2_ws/src/humanoi_games/config/hand_boards.yaml"
+    if [ -f "$boards" ]; then
+      while read -r side serial; do
+        if ls /dev/serial/by-id/*"$serial"* >/dev/null 2>&1; then pass "$side hand board ($serial)"
+        else note "$side hand board ($serial) not plugged in"; fi
+      done < <(sed -nE 's/^([a-z]+): *\{ *board: *([A-Za-z0-9]+).*/\1 \2/p' "$boards")
+    fi
+    [ -e /dev/hailo0 ] || note "Hailo AI card not detected — YOLO unavailable (arm/hand demos don't need it)"
+
+    echo "Robot data (poses, trims, calibration)"
+    if [ -f "$H/.site_data_synced" ]; then
+      changed=$(cd "$H" && md5sum -c --quiet .site_data_synced 2>/dev/null | sed 's/: .*//' | tr '\n' ' ')
+      if [ -z "$changed" ]; then pass "same as the last sync from the PC"
+      else note "changed on the Pi since the last sync (normal after teaching): $changed"
+           note "  keep them in git: on the PC bash scripts/pull_site_data.sh → commit"; fi
+    else note "no sync record yet — the next scripts/sync_to_pi.sh creates it"; fi
+    last=$(ls -t "$H"/backups/site-*.tar.gz 2>/dev/null | head -1)
+    if [ -n "$last" ]; then pass "last backup: $(basename "$last")"; else note "no backup yet — arm backup"; fi
+
+    if [ $cont = 1 ]; then
+      echo "Running now"
+      n=0
+      for x in "__node:=left_controller_manager|left arm" "__node:=right_controller_manager|right arm" \
+               "lib/ar_program/arm_program|program player" "lib/humanoi_games/amazinghand_node|hand controller" \
+               "lib/humanoi_games/rps_game|rps game" "lib/humanoi_base/rc_arm_trigger|RC switches (arm remote)" \
+               "lib/humanoi_base/relay_bridge|base (Mega)" "ldlidar|lidar" "astra_camera|camera" "ar_calibrate.py|calibrate"; do
+        is_running "${x%%|*}" && { echo "  • ${x#*|}"; n=$((n + 1)); }
+      done
+      [ $n = 0 ] && echo "  (nothing — e.g. arm calibrate left, then arm up demo left <programs...>)"
+      if [ $# -gt 0 ]; then
+        echo "Demo playlist"
+        check_items "$@" || bad=1
+      fi
+    fi
+    echo
+    if [ $bad = 0 ]; then echo "✓ no blockers (lines with ! are worth a look)"; else echo "✗ fix the ✗ lines first"; fi
+    exit $bad
+    ;;
+
+  backup)  # snapshot of the robot's taught / calibrated files -> ~/Humanoi/backups/site-<time>.tar.gz · arm backup list
+    H=$HOME/Humanoi; mkdir -p "$H/backups"
+    if [ "${1:-}" = list ]; then
+      ls -lt "$H"/backups/site-*.tar.gz 2>/dev/null | head -20 || echo "No backups yet — arm backup"
+      exit 0
+    fi
+    f="$H/backups/site-$(date +%Y%m%d-%H%M%S).tar.gz"
+    files=()
+    while read -r x; do [ -e "$H/$x" ] && files+=("$x"); done < <(site_files)
+    [ -f "$H/DEPLOYED_VERSION" ] && files+=(DEPLOYED_VERSION)
+    tar -C "$H" -czf "$f" "${files[@]}" || { echo "✗ backup failed"; exit 1; }
+    echo "✓ ${#files[@]} files → $f ($(du -h "$f" | cut -f1))"
+    echo "  Restore one file: tar -xzf $f -C ~/Humanoi <path>   (list: tar -tzf $f)"
+    echo "  Copy to the PC:   scp $(whoami)@$(hostname).local:$f ."
+    ;;
+
+  report)  # bundle what's needed to debug a problem -> ~/Humanoi/reports/report-<time>.tar.gz · arm report "what happened"
+    H=$HOME/Humanoi; stamp=$(date +%Y%m%d-%H%M%S); R="$H/reports/report-$stamp"
+    mkdir -p "$R/tmux" "$R/arm_logs" "$R/ros_log"
+    echo "${*:-(no note)}" > "$R/note.txt"
+    echo "Collecting (about 20 s)..."
+    NO_COLOR=1 bash "$0" check > "$R/check.txt" 2>&1
+    NO_COLOR=1 bash "$0" status > "$R/status.txt" 2>&1
+    { date; uptime; echo; df -h /; free -h; vcgencmd measure_temp; vcgencmd get_throttled; echo; lsusb; echo
+      ls -l /dev/serial/by-id/ /dev/serial/by-path/; echo; ip -br addr; nmcli -t dev 2>/dev/null; echo
+      docker ps -a; docker images; } > "$R/system.txt" 2>&1
+    journalctl -k -n 300 --no-pager > "$R/kernel.txt" 2>&1
+    if command -v tmux >/dev/null && tmux has-session -t humanoi 2>/dev/null; then
+      for w in $(tmux list-windows -t humanoi -F '#W'); do
+        tmux capture-pane -p -J -S -5000 -t "humanoi:$w" > "$R/tmux/$w.txt" 2>&1
+      done
+    fi
+    find "$H/ros2_ws/arm_logs" -type f -mtime -3 -exec cp {} "$R/arm_logs/" \; 2>/dev/null
+    docker exec "$C" sh -c 'cd /root/.ros/log 2>/dev/null && ls -t | head -30 | xargs -r tar -cf - 2>/dev/null' \
+      | tar -C "$R/ros_log" -xf - 2>/dev/null
+    files=()
+    while read -r x; do [ -e "$H/$x" ] && files+=("$x"); done < <(site_files)
+    tar -C "$H" -czf "$R/site_data.tar.gz" "${files[@]}" 2>/dev/null
+    cp "$H/DEPLOYED_VERSION" "$R/" 2>/dev/null
+    tar -C "$H/reports" -czf "$R.tar.gz" "report-$stamp" && rm -rf "$R"
+    echo "✓ $R.tar.gz ($(du -h "$R.tar.gz" | cut -f1)) — check, status, system, kernel log, tmux windows, arm logs, ROS logs, robot data"
+    echo "  Copy to the PC: scp $(whoami)@$(hostname).local:$R.tar.gz ."
     ;;
 
   help|-h|--help)

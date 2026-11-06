@@ -10,6 +10,8 @@ The arm system must already be running (arm start / arm start sim) with the read
   player:=camera  read the player's hand from the camera (default) · random = random stand-in for the player · topic = no eyes, waits for
                   /rps/player_gesture messages from elsewhere (e.g. typed by hand: ros2 topic pub -r 5 /rps/player_gesture ...)
   hand:=false     no real hand (amazinghand_node in dry_run, only logs gestures)
+  hand_node:=false  the program player (arm player) is already running with the hand controller — share it, so the
+                  game and programs can run side by side (one at a time: arm remote "hello rps" / arm up demo)
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
@@ -24,6 +26,7 @@ ARGS = {
     "player": ("camera", "camera | random | topic"),
     "camera": ("true", "also start the Astra camera (false if it's already running) — only for player:=camera"),
     "hand": ("true", "false = no real hand"),
+    "hand_node": ("true", "false = don't start a hand controller, use the one already running (arm player)"),
     "hand_port": ("auto", "hand port (auto = this arm's board per hand_boards.yaml / no file = find it automatically)"),
     "hand_side": ("auto", "hand kit right/left — auto = per hand_boards.yaml / arm hand-side"),
     "ready_pose": ("rps_ready", "ready pose before the chant"),
@@ -56,7 +59,7 @@ def generate_launch_description():
                 "port": cfg["hand_port"],
                 "side": cfg["hand_side"],
                 "dry_run": PythonExpression(["'", cfg["hand"], "' != 'true'"]),
-            }]),
+            }], condition=IfCondition(cfg["hand_node"])),
             Node(package="humanoi_games", executable="rps_vision", output="screen", condition=IfCondition(use_camera)),
             Node(package="humanoi_games", executable="rps_hud", output="screen"),  # status screen (Foxglove)
             IncludeLaunchDescription(

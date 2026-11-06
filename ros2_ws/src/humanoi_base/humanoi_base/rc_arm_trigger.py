@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """rc_arm_trigger — flip a switch on the FlySky RC remote to make the AR4 arm play a program / stop
 
-  SWB up -> down : play a program (parameter program_swb, default "1") via /arm/run
-  SWD up -> down : stop the arm (/arm/stop) — and while SWD stays down, SWB does nothing
+  SWB up -> down : play the next item of the playlist (parameter playlist, default = program_swb = "1")
+                   item = arm program name (/arm/run) or "rps" = one rock-paper-scissors round (/rps/play)
+  SWD up -> down : stop everything (/arm/stop + /rps/stop) — and while SWD stays down, SWB does nothing
+
+Playlist (demo_playlist.py): moves to the next item only when one finishes OK — after a stop or an error the next
+SWB replays the same item · while an item runs, SWB is ignored · state on /demo/state (String) for a status screen
 
 Switch positions come from the Mega (firmware/humanoi_base_mega) as "SW:BxDy" lines that relay_bridge
 forwards on /motor_state  x, y = U (up) | D (down) | - (unknown: remote off, receiver sending failsafe values)
@@ -14,13 +18,19 @@ Guards against accidental commands
   - "-" on both (remote lost) clears the state; must see up again first
   - a 3-position switch can be used instead (e.g. SWC set as CH6): middle position is ignored, top = ready, bottom = fire
 
-relay_bridge (Mega) and arm_program (arm) must be running too
+relay_bridge (Mega) and arm_program (arm) must be running too (+ the game for "rps": arm rps)
   ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:=1
+  ros2 run humanoi_base rc_arm_trigger --ros-args -p playlist:="hello wave rps"
 """
+import time
+
 import rclpy
 from rcl_interfaces.msg import ParameterDescriptor
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import Empty, String
+
+from humanoi_base.demo_playlist import RPS, Playlist, parse_items, program_ok, rps_ok
 
 
 class Switch:
@@ -46,20 +56,30 @@ class RcArmTrigger(Node):
         super().__init__("rc_arm_trigger")
         # dynamic_typing: program names can be numbers ("-p program_swb:=1" ROS reads it as int, not string)
         self.declare_parameter("program_swb", "1", ParameterDescriptor(dynamic_typing=True))
+        self.declare_parameter("playlist", "", ParameterDescriptor(dynamic_typing=True))  # "a b rps" — empty = program_swb
+        self.declare_parameter("busy_timeout", 300.0)  # s without a result = assume lost, accept SWB again
         self.declare_parameter("state_topic", "motor_state")
-        self.program = str(self.get_parameter("program_swb").value)
+        items = parse_items(self.get_parameter("playlist").value) or [str(self.get_parameter("program_swb").value)]
+        self.playlist = Playlist(items, float(self.get_parameter("busy_timeout").value))
 
         self.swb = Switch()
         self.swd = Switch()
         self.last_raw = None
+        self.rps_state = ""
 
         self.run_pub = self.create_publisher(String, "/arm/run", 10)
         self.stop_pub = self.create_publisher(Empty, "/arm/stop", 10)
+        self.rps_play_pub = self.create_publisher(Empty, "/rps/play", 10)
+        self.rps_stop_pub = self.create_publisher(Empty, "/rps/stop", 10)
+        self.demo_pub = self.create_publisher(String, "/demo/state", 10)
         self.create_subscription(
             String, self.get_parameter("state_topic").value, self.on_state, 50)
         self.create_subscription(String, "/arm/done", self.on_done, 10)
+        self.create_subscription(String, "/rps/result", self.on_rps_result, 10)
+        self.create_subscription(String, "/rps/state", self.on_rps_state, 10)
+        self.create_timer(1.0, self.publish_state)
         self.get_logger().info(
-            f"rc_arm_trigger ready — SWB flip down = play program '{self.program}', SWD flip down = stop arm")
+            f"rc_arm_trigger ready — SWB flip down = play next: {self.playlist.describe()} · SWD flip down = stop")
 
     def on_state(self, msg):
         line = msg.data.strip()
@@ -84,16 +104,59 @@ class RcArmTrigger(Node):
         # SWD first — if both flip in the same cycle, stop wins
         if d is not None and self.swd.update(d):
             self.stop_pub.publish(Empty())
-            self.get_logger().warn("SWD flipped down -> stop arm (/arm/stop)")
+            self.rps_stop_pub.publish(Empty())
+            self.playlist.stopped()
+            self.get_logger().warn(f"SWD flipped down -> stop arm + game · next SWB: {self.playlist.current()}")
         if b is not None and self.swb.update(b):
             if self.swd.pos == "D":
                 self.get_logger().warn("SWB flipped down but SWD is down (stop) -> not firing; raise SWD first")
             else:
-                self.run_pub.publish(String(data=self.program))
-                self.get_logger().info(f"SWB flipped down -> play program '{self.program}'")
+                self.fire()
+
+    def fire(self):
+        nxt = self.playlist.current()
+        pub, who = (self.rps_play_pub, "game (arm rps)") if nxt == RPS else (self.run_pub, "program player (arm player)")
+        if pub.get_subscription_count() == 0 and not self.playlist.busy(time.monotonic()):
+            self.get_logger().error(f"SWB: can't play '{nxt}' — {who} is not running")
+            return
+        item = self.playlist.start(time.monotonic())
+        if item is None:
+            self.get_logger().warn(f"SWB ignored — '{self.playlist.running}' is still playing (SWD = stop it)")
+            return
+        if item == RPS:
+            self.rps_play_pub.publish(Empty())
+        else:
+            if self.rps_state.startswith("waiting_replay"):  # game waits for a raised finger — end that first
+                self.rps_stop_pub.publish(Empty())
+            self.run_pub.publish(String(data=item))
+        self.get_logger().info(f"SWB flipped down -> play '{item}'   ({self.playlist.describe()})")
+        self.publish_state()
 
     def on_done(self, msg):
         self.get_logger().info(f"arm reports: {msg.data}")
+        if self.playlist.running not in (None, RPS):
+            ok = program_ok(msg.data, self.playlist.running)
+            if ok is not None:
+                self.finish(ok)
+
+    def on_rps_result(self, msg):
+        self.get_logger().info(f"game reports: {msg.data}")
+        if self.playlist.running == RPS:
+            self.finish(rps_ok(msg.data))
+
+    def on_rps_state(self, msg):
+        self.rps_state = msg.data
+
+    def finish(self, ok):
+        self.playlist.finished(ok)
+        self.get_logger().info(("✓ done" if ok else "✗ didn't finish — next SWB plays it again")
+                               + f" · next: {self.playlist.current()}")
+        self.publish_state()
+
+    def publish_state(self):
+        now = time.monotonic()
+        state = f"playing:{self.playlist.running}" if self.playlist.busy(now) else "ready"
+        self.demo_pub.publish(String(data=f"{state} next:{self.playlist.current()} list:{' '.join(self.playlist.items)}"))
 
 
 def main():
@@ -101,7 +164,7 @@ def main():
     node = RcArmTrigger()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
