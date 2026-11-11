@@ -61,7 +61,7 @@
 
 <h2>Accessing the Pi</h2>
 
-<p>The Pi's hostname is <code>EIT-Raspberry-Pi-5.local</code>, user <code>eitlaser</code>. When this manual was written its IP was <code>192.168.1.74</code>, but the IP can change (e.g. after replacing the Pi board), so prefer the hostname. Every <code>arm</code> command is typed in a terminal on the Pi, which you can open in two ways.</p>
+<p>The Pi's hostname is <code>EIT-Raspberry-Pi-5.local</code>, user <code>eitlaser</code>. Its IP comes from DHCP and can change (e.g. after replacing the Pi board), so prefer the hostname; <code>hostname -I</code> on the Pi shows the current IP. Every <code>arm</code> command is typed in a terminal on the Pi, which you can open in two ways.</p>
 
 <h3>Option 1: ssh from the PC</h3>
 <p>Best for text-only work, which is most of it. The usual PC already has an SSH key set up, so it logs in without a password (the script that sends code from the PC to the Pi relies on this).</p>
@@ -194,7 +194,7 @@
 <p>Usually you don't need to start the bridge yourself: the commands that open the camera (<code>arm tray</code>, <code>arm rps</code> when it opens the camera itself, and yolo) start <code>foxglove_bridge</code> too, and <code>arm map</code> starts it if it isn't already running. If none of them started it, run it yourself in the container</p>
 <pre class="cmd">ros2 launch foxglove_bridge foxglove_bridge_launch.xml
 # in the container</pre>
-<p>On the PC, open Foxglove and connect with Foxglove WebSocket to <code>ws://EIT-Raspberry-Pi-5.local:8765</code> (if the hostname doesn't resolve, use the IP instead, e.g. <code>ws://192.168.1.74:8765</code>). Then add panels for what you want to see</p>
+<p>On the PC, open Foxglove and connect with Foxglove WebSocket to <code>ws://EIT-Raspberry-Pi-5.local:8765</code> (if the hostname doesn't resolve, use the Pi's current IP from <code>hostname -I</code> instead). Then add panels for what you want to see</p>
 
 <table>
 <thead><tr><th>What</th><th>panel</th><th>topic</th><th>From</th></tr></thead>

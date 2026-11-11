@@ -8,16 +8,16 @@
          ส่งออกจาก docs/SYSTEM_WIRING.pdf (วาดใน VectorCraft) · แก้ผังแล้วส่งออกใหม่ทับชื่อเดิม
 รูป 2.1    safety-exhibition-area.jpg               [รูปถ่าย] การกั้นพื้นที่ในงานจัดแสดง
          ถ่าย: พื้นที่งานจริงที่กั้นเส้นแล้ว เห็นจุด A จุด B ทางวิ่ง และตำแหน่งคนคุมรีโมท
-รูป 3.2    pi-connect-terminal.jpg                  [ภาพหน้าจอ] เดสก์ท็อปของ Pi ผ่าน Raspberry Pi Connect พร้อม Terminal
-         จับภาพหน้าจอ: หน้าต่าง Screen sharing ของ Raspberry Pi Connect ที่เห็นเดสก์ท็อป Pi · วงกลมไอคอน Terminal (&gt;_) ที่แถบบนซ้าย · มีหน้าต่าง Terminal เปิดอยู่ 1 หน้าต่างพิมพ์ arm status ไว้
-รูป 3.3    pi-arm-status.jpg                        [ภาพหน้าจอ] ผลของ arm status ขณะเปิดระบบแขนและตัวเล่นโปรแกรม
-         จับภาพหน้าจอ: Terminal บน Pi หลังสั่ง arm status ตอนที่เปิด arm start และ arm player ไว้ · ให้เห็นทั้งบรรทัด ✓ และ ✗ และรายชื่อ controller ท้ายผล · ใช้ Terminal พื้นมืดตัวหนังสือใหญ่พออ่านเมื่อพิมพ์ A4
-รูป 3.4    pi-foxglove-connection.jpg               [ภาพหน้าจอ] ต่อ Foxglove บน PC เข้ากับ Pi ที่พอร์ต 8765
-         จับภาพหน้าจอ: หน้าต่างเลือกการเชื่อมต่อของ Foxglove บน PC เลือก Foxglove WebSocket ช่อง URL ใส่ ws://EIT-Raspberry-Pi-5.local:8765 · ถ้าได้ ให้ถ่ายคู่กับภาพหลังต่อสำเร็จที่มี Image panel แสดง /tray/image/compressed
-รูป 3.5    pi-rebuild-check.jpg                     [ภาพหน้าจอ] ผลของ rebuild_image.sh check เมื่อพร้อมสร้าง image ใหม่
-         จับภาพหน้าจอ: Terminal บน Pi หลังสั่ง bash ~/Humanoi/scripts/rebuild_image.sh check · ให้เห็นบรรทัดดิสก์ที่เหลือ, บรรทัด Dockerfile ตรงกับ PC และบรรทัดโปรแกรม ROS ที่รันอยู่
-รูป 3.6    pi-usb-devices.jpg                       [รูปถ่าย] Raspberry Pi 5 บนหุ่นและอุปกรณ์ USB ที่ต่ออยู่
-         ถ่าย: มุมตรงจากด้านพอร์ต USB ของ Pi 5 (เห็นการ์ด Hailo บนบอร์ดด้วยถ้าทำได้) · ติดป้ายกระดาษที่สายแต่ละเส้น: Teensy แขนซ้าย, Teensy แขนขวา, บอร์ดมือซ้าย/ขวา (Waveshare), กล้อง Astra Pro, Mega ฐานล้อ, lidar · ถ้ามี USB hub ให้เห็นสายไฟเลี้ยงของ hub
+รูป 3.2    pi-connect-terminal.jpg                  [ภาพหน้าจอ] The Pi desktop via Raspberry Pi Connect, with a terminal
+         Screenshot: the Raspberry Pi Connect Screen sharing window showing the Pi desktop · circle the Terminal icon (&gt;_) in the top-left bar · one terminal window open with arm status typed in
+รูป 3.3    pi-arm-status.jpg                        [ภาพหน้าจอ] arm status output with the arm system and program player running
+         Screenshot: a terminal on the Pi after arm status while arm start and arm player are running · show both ✓ and ✗ lines and the controller list at the end · use a dark terminal with text large enough to read when printed on A4
+รูป 3.4    pi-foxglove-connection.jpg               [ภาพหน้าจอ] Connecting Foxglove on the PC to the Pi on port 8765
+         Screenshot: Foxglove's connection dialog on the PC with Foxglove WebSocket selected and ws://EIT-Raspberry-Pi-5.local:8765 in the URL field · if possible, pair it with a shot after connecting, with an Image panel showing /tray/image/compressed
+รูป 3.5    pi-rebuild-check.jpg                     [ภาพหน้าจอ] rebuild_image.sh check output when ready to build a new image
+         Screenshot: a terminal on the Pi after bash ~/Humanoi/scripts/rebuild_image.sh check · show the free-disk line, the "Dockerfile matches the PC" line and the running-ROS-programs line
+รูป 3.6    pi-usb-devices.jpg                       [รูปถ่าย] The Raspberry Pi 5 on the robot and its connected USB devices
+         Photo: straight on at the Pi 5's USB ports (show the Hailo card on the board too if possible) · put paper labels on each cable: left arm Teensy, right arm Teensy, left/right hand boards (Waveshare), Astra Pro camera, base Mega, lidar · if there is a USB hub, show the hub's power cable
 รูป 4.1    startup-terminal-windows.jpg             [ภาพหน้าจอ] ตัวอย่างการจัดหน้าต่าง terminal ตอนเล่นภารกิจ
          จับภาพหน้าจอ: หน้าต่าง terminal 6 ช่องที่เปิด arm start / player / tray / lidar / base / mission พร้อมกัน แต่ละช่องเห็นชื่อคำสั่งชัด
 รูป 4.2    startup-remote-layout.jpg                [รูปถ่าย] ปุ่มและคันโยกของรีโมทที่ใช้
@@ -50,30 +50,30 @@
          ถ่าย: รีโมท FlySky FS-ST8 จากด้านหน้า เห็นสวิตช์ด้านบนทั้งหมด ติดป้ายสวิตช์ที่สั่ง "เล่นโปรแกรม" (ตัวที่ตั้งเป็นช่อง CH6 — SWB หรือ SWC ตามที่ตั้งจริง) "SWD = หยุดแขน" และ "SWA = ARM ล้อ" พร้อมลูกศรบอกทิศ ขึ้น/ลง
 รูป 6.7    teach-remote-window.jpg                  [ภาพหน้าจอ] หน้าต่าง arm remote ขณะโยกสวิตช์
          จับภาพหน้าจอ: Terminal ที่เปิด arm remote แล้วโยกสวิตช์จริง ให้เห็นบรรทัด "SWB โยกลง = เล่นโปรแกรม '1' · SWD โยกลง = หยุดแขน" บรรทัด "สวิตช์ SWB=U SWD=U" "สวิตช์ SWB=D SWD=U" "SWB โยกลง -&gt; เล่นโปรแกรม '1'" และ "แขนรายงาน: 1:ok"
-รูป 7.1    hand-closeup.jpg                         [รูปถ่าย] มือ AmazingHand ที่ปลายแขน AR4
-         รูปถ่ายระยะใกล้ของมือบนปลายแขน เห็นนิ้วทั้งสี่ (ชี้ กลาง นาง โป้ง) และจุดที่ต่อกับข้อ 6
-รูป 7.2    hand-servo-ids.jpg                       [แผนผัง] หมายเลข servo ของแต่ละนิ้ว และการหมุนที่ทำให้นิ้วงอหรือเอียง
-         วาด: มือมองจากด้านฝ่ามือ ติดเลข ID 1–8 ที่ servo คู่ของแต่ละนิ้ว (ชี้ 1-2, กลาง 3-4, นาง 5-6, โป้ง 7-8) · ภาพเล็กด้านข้างสองภาพ: ลูกศร a กับ b หมุนสวนกัน = นิ้วงอ/เหยียด, ลูกศร a กับ b หมุนทางเดียวกัน = นิ้วเอียง/กาง
-รูป 7.3    hand-board-labels.jpg                    [รูปถ่าย] บอร์ด Waveshare Bus Servo Adapter (A) และจุดที่ต้องรู้
-         ถ่าย: บอร์ดมองจากด้านบน ตรงๆ แสงพอ · ติดป้าย: ช่องไฟเข้า (6 V), jumper ที่ตำแหน่ง B, ขั้ว V–G สำหรับวัดไฟ, ช่องสาย servo (D V G), พอร์ต USB · แปะสติกเกอร์บนบอร์ดจริงบอกว่าเป็นของแขนไหนพร้อมหมายเลขบอร์ด แล้วให้เห็นในรูป · ถ่ายอีกภาพเป็นมิเตอร์กำลังวัดที่ V–G
-รูป 7.4    hand-scan-output.jpg                     [ภาพหน้าจอ] ผลของ arm hand-scan เมื่อมือทั้งสองข้างพร้อมใช้งาน
-         จับภาพหน้าจอ: Terminal บน Pi หลังสั่ง arm hand-scan ขณะเสียบบอร์ดมือทั้งสองบอร์ด · ให้เห็นบรรทัดหมายเลขบอร์ด + "มือแขนซ้าย/ขวา", บรรทัด ✓ baud พร้อม ID1–ID8 และค่าไฟ, และบรรทัดสรุปช่วงไฟปลอดภัยท้ายผล · วงสีค่าไฟของ servo หนึ่งตัวไว้อธิบาย
-รูป 7.5    hand-builtin-poses.jpg                   [รูปถ่าย] ท่าในตัวของมือ
-         ถ่าย: ภาพชุด 8 ช่องเรียงเป็นตาราง 4×2 ฉากหลังเรียบ มุมเดียวกันทุกภาพ (ด้านหน้ามือ ระดับสายตา) ท่า rock, paper, scissors, windup, like, point, victory (จังหวะชูสองนิ้ว), nonono (จังหวะชี้) · ใส่ชื่อท่าใต้แต่ละช่อง · ถ่ายหลังคาลิเบรตเสร็จแล้ว
-รูป 7.6    hand-teach-terminal.jpg                  [ภาพหน้าจอ] หน้าต่าง arm hand-teach ระหว่างจัดท่า
-         จับภาพหน้าจอ: Terminal บน Pi ระหว่าง arm hand-teach · ให้เห็นบรรทัดช่วยเหลือตอนเปิด, การเลือกนิ้ว 1, คำสั่ง +10, บรรทัดสถานะ "ชี้ งอ … เอียง …", และคำสั่ง save ที่สำเร็จ · ถ้าจับได้ ให้มีบรรทัดเตือน "! นิ้วไปต่อไม่ได้" หนึ่งบรรทัดไว้อธิบาย
-รูป 8.1    tray-marker-on-box.jpg                   [รูปถ่าย] ป้าย ArUco id 1 แปะกลางพื้นกล่อง หันด้านบนเข้าหาหุ่น
-         ถ่าย: มุมสูงมองลงในกล่อง เห็นทั้งกล่องและป้าย · ใส่ลูกศรบอก "ทางหุ่น" ชี้ไปด้านบนของป้าย · ใส่เส้นบอกขนาด 120 mm ที่ด้านดำ และวงหูกล่องด้านยาวทั้งสองข้าง · ถ้าบนโต๊ะมีเทปหรือที่กั้นตำแหน่งกล่อง ให้เห็นในรูปด้วย
-รูป 8.2    tray-detector-view.jpg                   [ภาพหน้าจอ] ภาพจาก arm tray ใน Foxglove: กรอบป้าย แกน และตัวเลขความนิ่ง
-         ภาพจาก /tray/image/compressed บรรทัดบน: OK, frames, spread, ตำแหน่งเทียบแขน (arm), ระยะ (dist), reproj
-รูป 8.3    tray-teach-touches.jpg                   [แผนผัง] ท่าแตะ: เลื่อนกล่องสองทิศ ข้อมือมุมเดิมทุกครั้ง
-         วาด: มุมมองจากด้านบน กล่องตำแหน่งปกติ (เส้นทึบ) และตำแหน่งที่เลื่อนไป 4–5 ตำแหน่ง (เส้นประ) ห่างกัน 3–7 cm ทั้งแนวซ้าย-ขวาและหน้า-หลัง ทุกกล่องหันมุมเดียวกัน · จุดแตะสีแดงที่ตำแหน่งเดียวกันบนกล่องทุกกล่อง · มุมภาพมีปลายนิ้ว/ข้อมือวาดในทิศเดิมทุกครั้ง พร้อมข้อความ "ข้อมือมุมเดิม" และ "ไม่หมุนกล่อง"
-รูป 8.4    tray-grip-handle.jpg                     [รูปถ่าย] ท่าจับจริง: นิ้วท่า tray_grip จับหูกล่อง
-         ถ่าย: มุมข้างระดับขอบกล่อง ใกล้พอเห็นนิ้วเกี่ยวหูกล่องด้านยาว · ถ่ายคู่อีกภาพเป็นท่า tray_grip0 (นิ้วเตรียม ก่อนจับ) ในมุมเดียวกัน · วางคู่ซ้าย-ขวาพร้อมชื่อท่า
-รูป 8.5    tray-pick-sequence.jpg                   [แผนผัง] ลำดับการหยิบห้าขั้นของ arm tray-pick
-         วาด: มุมมองด้านข้าง 5 ช่องเรียงซ้ายไปขวา (1) นิ้ว tray_grip0 (2) ข้อมือไปรอเหนือที่จับ 8 cm (3) ลงเส้นตรงตั้งฉากพื้นกล่อง (ลูกศรลง) (4) นิ้ว tray_grip จับหู (5) ยกขึ้นเส้นตรงแล้วค้าง (ลูกศรขึ้น ราว 9–10 cm) · ช่องเล็กท้ายภาพแสดงการวางคืน r ย้อนลำดับ
-รูป 8.6    tray-pick-plan.jpg                       [ภาพหน้าจอ] หน้าต่าง arm tray-pick หลังกด Enter: แผนและคำถามยืนยัน
-         จับภาพหน้าจอ: Terminal บน Pi ระหว่าง arm tray-pick หลังกด Enter ให้เห็นข้อความแผน และบรรทัด "หยิบเลย? พิมพ์ y แล้ว Enter" · ถ้าได้ ให้ถ่ายอีกภาพเป็นข้อความปฏิเสธ (เช่นกล่องเลื่อนเกิน) ไว้ประกอบหัวข้อเหตุที่ไม่หยิบ
+รูป 7.1    hand-closeup.jpg                         [รูปถ่าย] AmazingHand on the end of an AR4 arm
+         Close-up photo of the hand on the end of the arm, showing all four fingers (index, middle, ring, thumb) and where it attaches to joint 6
+รูป 7.2    hand-servo-ids.jpg                       [แผนผัง] Servo IDs for each finger, and the rotations that curl or tilt a finger
+         Drawing: the hand seen from the palm side, with IDs 1–8 on each finger's servo pair (index 1-2, middle 3-4, ring 5-6, thumb 7-8) · two small side views: arrows a and b turning in opposite directions = finger curls/extends, arrows a and b turning the same way = finger tilts/spreads
+รูป 7.3    hand-board-labels.jpg                    [รูปถ่าย] Waveshare Bus Servo Adapter (A) and the points to know
+         Photo: the board from directly above, well lit · labels: power input (6 V), jumper in position B, V–G terminals for measuring voltage, servo connector (D V G), USB port · stick a label on the real board saying which arm it belongs to and its serial number, visible in the photo · take a second photo of a meter measuring across V–G
+รูป 7.4    hand-scan-output.jpg                     [ภาพหน้าจอ] arm hand-scan output with both hands ready
+         Screenshot: a terminal on the Pi after arm hand-scan with both hand boards plugged in · show the board serial line + "left/right arm hand", the ✓ baud line with ID1–ID8 and voltages, and the safe-voltage summary line at the end · circle one servo's voltage for the explanation
+รูป 7.5    hand-builtin-poses.jpg                   [รูปถ่าย] Built-in hand gestures
+         Photo: a set of 8 shots in a 4×2 grid, plain background, same angle for all (front of the hand, eye level): rock, paper, scissors, windup, like, point, victory (two-fingers-up moment), nonono (pointing moment) · gesture name under each · take them after calibration is done
+รูป 7.6    hand-teach-terminal.jpg                  [ภาพหน้าจอ] The arm hand-teach window while posing
+         Screenshot: a terminal on the Pi during arm hand-teach · show the help lines at startup, selecting finger 1, the command +10, the status line "index curl … tilt …", and a successful save · if possible, include one "! finger can't go further" warning line for the explanation
+รูป 8.1    tray-marker-on-box.jpg                   [รูปถ่าย] ArUco marker id 1 in the middle of the tray floor, top facing the robot
+         Photo: high angle looking down into the tray, showing the whole tray and the marker · add an arrow "toward robot" pointing to the top of the marker · add a 120 mm dimension line on the black square, and circle both handles on the long sides · if the table has tape or a stop marking the tray position, show it too
+รูป 8.2    tray-detector-view.jpg                   [ภาพหน้าจอ] arm tray image in Foxglove: marker box, axes and stability numbers
+         Image from /tray/image/compressed; top line: OK, frames, spread, position relative to the arm (arm), distance (dist), reproj
+รูป 8.3    tray-teach-touches.jpg                   [แผนผัง] Touch poses: move the tray in two directions, same wrist angle every time
+         Drawing: top view, the tray in its normal position (solid line) and 4–5 shifted positions (dashed) 3–7 cm apart, both left-right and forward-back, all at the same angle · a red touch point at the same spot on every tray · in one corner, the fingertip/wrist drawn in the same orientation each time, with the text "same wrist angle" and "don't rotate the tray"
+รูป 8.4    tray-grip-handle.jpg                     [รูปถ่าย] Real grasp: fingers in tray_grip gripping the handle
+         Photo: side view at the height of the tray rim, close enough to see the fingers hooked on the long-side handle · pair it with a shot of tray_grip0 (fingers ready, before gripping) from the same angle · place them side by side with the gesture names
+รูป 8.5    tray-pick-sequence.jpg                   [แผนผัง] The five pick steps of arm tray-pick
+         Drawing: side view, 5 panels from left to right (1) fingers tray_grip0 (2) wrist to the hover point 8 cm above the grasp (3) straight down, perpendicular to the tray floor (down arrow) (4) fingers tray_grip grip the handle (5) straight up and hold (up arrow, about 9–10 cm) · a small panel at the end shows the put-back r in reverse order
+รูป 8.6    tray-pick-plan.jpg                       [ภาพหน้าจอ] The arm tray-pick window after pressing Enter: plan and confirmation prompt
+         Screenshot: a terminal on the Pi during arm tray-pick after pressing Enter, showing the plan text and the line "Pick now? Type y then Enter" · if possible, take another shot of a refusal message (e.g. tray moved too far) for the section on why it won't pick
 รูป 9.2    base-mega-wiring.jpg                     [รูปถ่าย] Arduino Mega และสายที่ต่อ
          ถ่าย: Mega จากด้านบน เห็นสาย relay (22–29), สายรีโมท (2–9) และสาย encoder (A8–A14) ติดป้ายกลุ่มสาย
 รูป 9.3    base-relay-hw687.jpg                     [รูปถ่าย] บอร์ด relay และลูกบิดความเร็ว HW-687 ของแต่ละล้อ
@@ -92,15 +92,15 @@
          ถ่าย: หุ่นหยุดหน้าคน เห็นตลับเมตรวัดระยะจากขอบหน้าฐานถึงหน้าแข้งและปลายเท้า
 รูป 12.2   mission-demo-run.jpg                     [รูปถ่าย] ภารกิจ demo_ab ระหว่างฐานวิ่งไป B
          ถ่าย: หุ่นถือกล่องแขนพับ กำลังวิ่งจาก A ไป B เห็นป้าย A และ B บนพื้น
-รูป 13.1   rps-setup-overview.jpg                   [รูปถ่าย] การจัดวางสำหรับเกม: หุ่นในท่าตั้ง rps_ready และตำแหน่งผู้เล่น
-         ถ่าย: มุมเฉียงจากด้านข้างหุ่น เห็นแขนซ้ายในท่า rps_ready มือท่า windup อยู่หน้ากล้อง, กล้อง Astra บนเสา, โต๊ะหน้าหุ่น และผู้เล่นยื่นมือเหนือโต๊ะ · ถ้ามีจอ HUD ให้เห็นจอด้วย · ติดป้าย: กล้อง, ท่าตั้ง, จุดยื่นมือของผู้เล่น, สวิตช์ไฟแขน
-รูป 13.2   rps-round-flow.jpg                       [แผนผัง] ลำดับของหนึ่งตาในเกมเป่ายิ้งฉุบ
-         วาด: แผนผังวงรอบ: rps_ready (windup) → เป่า-ยิ้ง-ฉุบ (J1 ขึ้นลง 3 ครั้ง) → ฉุบ (มือออกท่า) → กล้องอ่าน 1.2 s → แยก 4 ทาง: ผู้เล่นชนะ (victory_pose + like), ผู้เล่นแพ้ (lose_pose + nonono), เสมอ (วนกลับไปเป่าใหม่ ≤ 2 ครั้ง), ไม่เห็นมือ (nonono) → ค้าง 3 s แบมือ → กลับผ่าน move_readyP1 → move_readyP2 → rps_ready → รอนิ้วชี้ ≤ 60 s → วนรอบใหม่
-รูป 13.3   rps-terminal-windows.jpg                 [ภาพหน้าจอ] สามหน้าต่างของเกม: arm start, arm rps และ arm rps play
-         จับภาพหน้าจอ: จัด Terminal 3 หน้าต่างเรียงกันบนจอเดียว (ใส่หัวหน้าต่าง 1/2/3) · หน้าต่าง 3 ให้เห็นบรรทัด "เป่า-ยิ้ง-ฉุบ! ..." และบรรทัดผล "หุ่น: … · ผู้เล่น: … → …" · หน้าต่าง 2 ให้เห็น log บรรทัด "ยกขึ้น = ข้อ 1 …"
-รูป 13.4   rps-player-gestures.jpg                  [รูปถ่าย] ท่ามือผู้เล่นที่กล้องอ่านได้ดี
-         ถ่าย: จากมุมของกล้องบนเสา (หรือจับจากภาพ /rps/vision/image/compressed) 4 ภาพเรียงกัน: ค้อน, กระดาษ, กรรไกร (ชี้+กลาง), ชูนิ้วชี้ (เล่นใหม่) · ฝ่ามือหันเข้ากล้อง มือเหนือโต๊ะ · เพิ่มภาพที่ห้าเป็นตัวอย่างผิด: มือหันข้าง (ใส่กากบาท)
-รูป 13.5   rps-foxglove-hud.jpg                     [ภาพหน้าจอ] Foxglove สอง panel: จอ HUD และภาพที่กล้องอ่านมือ
-         จับภาพหน้าจอ: Foxglove บน PC แบ่งจอสองส่วน ซ้าย Image panel /rps/hud/image/compressed ขณะขึ้น YOU WIN! หรือนับ 3-2-1, ขวา Image panel /rps/vision/image/compressed เห็นมือผู้เล่น · ให้เห็นชื่อ topic ที่หัว panel และคะแนนสะสมมุมขวาบนของ HUD
-รูป 13.6   rps-show-poses.jpg                       [รูปถ่าย] ท่าโชว์: victory_pose กับมือชูนิ้วโป้ง และ lose_pose กับมือส่ายนิ้ว
-         ถ่าย: สองภาพคู่ มุมเดียวกัน (หน้าหุ่นเฉียงเล็กน้อย เห็นทั้งแขนซ้าย) ภาพซ้ายแขนใน victory_pose มือท่า like · ภาพขวาแขนใน lose_pose มือท่า nonono (จังหวะนิ้วชี้เอียง) · ใส่ชื่อท่าใต้ภาพ
+รูป 13.1   rps-setup-overview.jpg                   [รูปถ่าย] Game layout: the robot in the rps_ready pose and the player's position
+         Photo: oblique view from the robot's side, showing the left arm in rps_ready with the hand in windup in front of the camera, the Astra camera on the pole, the table in front of the robot, and a player holding a hand out over the table · show the HUD screen too if there is one · labels: camera, ready pose, where the player holds their hand, arm power switch
+รูป 13.2   rps-round-flow.jpg                       [แผนผัง] The sequence of one rock-paper-scissors round
+         Drawing: loop diagram: rps_ready (windup) → count (J1 up/down 3 times) → shoot (hand throws gesture) → camera reads for 1.2 s → 4-way branch: player wins (victory_pose + like), player loses (lose_pose + nonono), draw (loop back and play again ≤ 2 times), no hand seen (nonono) → hold 3 s, open hand → return via move_readyP1 → move_readyP2 → rps_ready → wait for an index finger ≤ 60 s → next round
+รูป 13.3   rps-terminal-windows.jpg                 [ภาพหน้าจอ] The game's three windows: arm start, arm rps and arm rps play
+         Screenshot: 3 terminal windows side by side on one screen (title them 1/2/3) · window 3 showing the line "Rock-paper-scissors! ..." and the result line "robot: … · player: … → …" · window 2 showing the log line "up = joint 1 …"
+รูป 13.4   rps-player-gestures.jpg                  [รูปถ่าย] Player gestures the camera reads well
+         Photo: from the pole camera's viewpoint (or captured from /rps/vision/image/compressed), 4 shots side by side: rock, paper, scissors (index+middle), index finger up (play again) · palm facing the camera, hand over the table · add a fifth shot as a bad example: hand turned sideways (crossed out)
+รูป 13.5   rps-foxglove-hud.jpg                     [ภาพหน้าจอ] Foxglove with two panels: the HUD and the camera image reading the hand
+         Screenshot: Foxglove on the PC split in two: on the left, Image panel /rps/hud/image/compressed showing YOU WIN! or the 3-2-1 count; on the right, Image panel /rps/vision/image/compressed showing the player's hand · show the topic names in the panel headers and the running score in the HUD's top right
+รูป 13.6   rps-show-poses.jpg                       [รูปถ่าย] Show poses: victory_pose with a thumbs-up, and lose_pose with a finger wag
+         Photo: a pair of shots from the same angle (front of the robot, slightly oblique, whole left arm visible): left, the arm in victory_pose with hand gesture like · right, the arm in lose_pose with hand gesture nonono (index tilted moment) · pose names under the photos
