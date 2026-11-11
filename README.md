@@ -29,6 +29,11 @@ so onlookers can follow what the robot is doing · Details: [`docs/RPS_GAME.md`]
 Teach poses by dragging the arm model in MoveIt, then chain them into a program that drives **both arms + hands** together,
 e.g. `move_readyP2/-/rock wait=0.5 helloL1/-/- ...` · Play from a command or by flipping a switch on the FlySky remote
 
+### 🎛️ Show mode, run from the remote
+`arm up demo` starts the whole stack in tmux (it survives an SSH or Wi-Fi drop). The operator steps through a playlist of
+arm + hand programs and rock-paper-scissors rounds with one switch on the remote and stops everything with another ·
+`arm check` checks the Pi, container, USB devices and robot data before the doors open · Details: [`docs/SHOW.md`](docs/SHOW.md)
+
 ### 📦 Picking a tray the camera sees
 <img src="docs/calibration/tray_detector_view.jpg" width="360" align="right" alt="View from the tray detector">
 
@@ -42,8 +47,10 @@ moves down in a straight line, the fingers grip the tray handle, and it lifts.
 <br clear="right">
 
 ### 🚗 Mecanum base
-Drive from the remote or from ROS (`/cmd_vel`) · Map a real room with the lidar (SLAM) · Autonomous navigation with Nav2
-in Gazebo sim
+Drive from the remote or from ROS (`/cmd_vel`) · Encoders on all 4 wheels → drive a set distance or turn a set angle ·
+A lidar guard inside the Mega firmware refuses any wheel command (remote or ROS) that would drive into an obstacle, and blocks
+everything if the Pi goes silent · Map a real room with the lidar (SLAM) · Autonomous navigation with Nav2 in Gazebo sim ·
+Details: [`docs/BASE_SAFETY.md`](docs/BASE_SAFETY.md)
 
 ### 👁️ Object detection
 YOLO runs on a Hailo-10H AI card at ~29 fps, then the depth image gives the 3D position of each detected object
@@ -64,9 +71,9 @@ and Gazebo — teach poses and try programs on a PC with simulated arms before s
 |---|---|---|
 | Brain | Raspberry Pi 5 (8 GB) + Hailo-10H AI HAT | Whole ROS 2 stack in Docker · YOLO on the AI card |
 | Arms ×2 | AR4 (Annin Robotics clone) 6-axis, Teensy 4.1 + closed-loop stepper drivers, Arduino Nano | Left/right arms on the same mast, 11 cm apart |
-| Hands | AmazingHand (open source by Pollen Robotics) — SCS0009 bus servos ×8 per hand | Five-finger hand, 4 fingers × 2 joints, makes gestures (rock, paper, scissors, like, grip) |
+| Hands | AmazingHand (open source by Pollen Robotics) — SCS0009 bus servos ×8 per hand, one Waveshare bus board per hand, own 5 V supply | Five-finger hand, 4 fingers × 2 joints, makes gestures (rock, paper, scissors, like, grip) |
 | Eyes | Orbbec Astra Pro (RGB + depth) under the chin | Finds trays, reads the player's hand, detects objects |
-| Base | Mecanum wheels ×4, ZKE2032 24 V motors, Arduino Mega 2560 + relays + HW-687 PWM | Omnidirectional motion |
+| Base | Mecanum wheels ×4, ZKE2032 24 V motors, Arduino Mega 2560 + relays + HW-687 PWM, 4 wheel encoders via a PC817 opto board | Omnidirectional motion, distance driving, lidar guard |
 | Awareness | LDRobot STL-19P lidar | Mapping, avoid/stop when a person is in the way |
 | Control | FlySky FS-ST8 remote | Drive the base + switches to make the arms play/stop a program |
 
@@ -142,13 +149,15 @@ Every arm feature is tested end to end with the simulated arms before going onto
 
 ---
 
-## Status and next steps
+## Status and next steps (as of 6 Nov 2026)
 
 | | Work |
 |---|---|
-| ✅ Working | Base driven by remote/ROS · SLAM · Both arms on ROS + MoveIt · Dual-arm + hand gesture programs · Rock-paper-scissors game + HUD · Camera-guided tray pick (left arm) · YOLO on Hailo · Joint zero trim on both arms |
-| 🔧 In progress | Right hand on the right arm (hand controller supports two hands) · Carrying the tray to point B |
-| ⏭️ Next | Wheel encoders + following a preset route · Lidar stops the robot when a person is in the way, then avoids · Tasks using both hands together |
+| ✅ Working | Base on remote/ROS with wheel encoders, distance driving and a lidar guard in the Mega · SLAM · Both arms on ROS + MoveIt, each with its own controller (one can restart while the other runs) · Step-by-step calibration that is safe with the hands mounted · Joint zero trims on both arms · Two hands, each bound to its own board · Dual-arm + hand gesture programs · Rock-paper-scissors game + HUD · Camera-guided tray pick (left arm) · YOLO on Hailo · Show/demo mode from the remote · Code sync that never overwrites data taught on the robot · Printable operator manual |
+| 🔧 In progress | Right arm: J1 drive repair (new driver in, motor awaited), then re-trim J5 and re-teach its poses — the left arm is the show arm meanwhile · Rebuild the Pi's Docker image so packages installed at runtime become permanent (needs ≥ 8 GB free on the SD card) · Demo mode passes its simulated tests, not yet run on the real arms |
+| ⏭️ Next | Two-arm demos once the right arm is back · Re-teach the heavy left-arm poses flagged by `arm j1-load` · Balance wheel speeds in reverse (routes are forward-only for now) · The A → B driving show is on hold; the next show is arm + hand demos |
+
+Taking over the project? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ---
 
@@ -164,12 +173,14 @@ The project is split into two repos placed side by side.
 │   ├── humanoi_nav/          SLAM (slam_toolbox, rf2o) + Nav2
 │   ├── humanoi_vision/       YOLO (Hailo), tray finder (ArUco), tray teach/pick, arm IK, camera calibration
 │   ├── humanoi_games/        rock-paper-scissors game + HUD, player hand reading, AmazingHand controller + hand gesture teaching tool
+│   ├── humanoi_mission/      missions and the operator-driven show controller (routes, docking, rounds)
 │   ├── humanoi_teleop/       keyboard driving + test nodes
 │   └── ldlidar_ros2/, rf2o_laser_odometry/   third-party (see THIRD_PARTY.md)
-├── firmware/humanoi_base_mega/   base Arduino Mega (ROS + FlySky remote + arm switches)
+├── firmware/humanoi_base_mega/   base Arduino Mega (ROS + FlySky remote + arm switches + encoders + lidar guard)
 ├── docker/, docker-compose.yml   ROS 2 Jazzy image for the Pi
-├── scripts/                      `arm` shortcut CLI, code sync to the Pi, setup
-└── docs/                         manuals, plans, wiring, power budget
+├── scripts/                      `arm` shortcut CLI, code/data sync with the Pi, image rebuild, event network, setup
+├── tools/                        test suites (Mega firmware on a PC, show / demo / sync tests), encoder live viewer
+└── docs/                         manuals (incl. the printable book), plans, wiring, power budget, handoff notes
 ```
 
 **[humanoi-ar4-arm](https://github.com/Thenine2077/humanoi-ar4-arm)** — AR4 arms
@@ -188,27 +199,35 @@ The project is split into two repos placed side by side.
 
 ```bash
 # On the Raspberry Pi
-cd ~/Humanoi && docker compose up -d     # start the ROS 2 container
-arm help                                 # shortcuts for arms, hands, camera, games
+cd ~/Humanoi && docker compose up -d     # start the ROS 2 container (it restarts by itself after a reboot)
+arm help                                 # shortcuts for arms, hands, camera, base, games (arm help <topic> for one topic)
+arm check                                # before a show: Pi, container, USB devices, robot data (nothing moves)
 arm start                                # window 1: start both arms (leave it running)
 arm player                               # window 2: program player + hand controller
 arm run hello_pose                       # play a gesture program
-arm rps                                  # rock-paper-scissors game (close arm player first · start a round with arm rps play)
+arm rps                                  # rock-paper-scissors game (start a round with arm rps play)
+arm up demo left hello_pose rps          # or the whole demo set in tmux, stepped through from the remote
 ```
 
-Send code from the PC to the Pi: `bash scripts/sync_to_pi.sh` (clone the arm repo alongside, in a folder named `ar4`) ·
-Sim on the PC (WSL Ubuntu-24.04): double-click `run_humanoi_gz.bat` or see [`docs/RUN.md`](docs/RUN.md)
+- **PC → Pi:** `bash scripts/sync_to_pi.sh` (clone the arm repo alongside, in a folder named `ar4`) — it never overwrites
+  poses or calibration that changed on the robot (list in `scripts/site_data.txt`)
+- **Pi → PC:** `bash scripts/pull_site_data.sh` brings taught poses, trims and calibration back into both repos — then commit
+- **Sim on the PC** (WSL Ubuntu-24.04): double-click `run_humanoi_gz.bat` or see [`docs/RUN.md`](docs/RUN.md)
 
 ## Documentation
 
 | File | Contents |
 |---|---|
+| [`docs/HANDOFF.md`](docs/HANDOFF.md) | **Start here when taking over the project:** current state, workflow, safety rules, gotchas, open work |
+| [`docs/manual/HUMANOI_MANUAL.html`](docs/manual/HUMANOI_MANUAL.html) | Printable operator manual (A4 book, Thai) — open in Chrome/Edge and print to PDF |
 | [`docs/AR4_ARM_MANUAL.pdf`](docs/AR4_ARM_MANUAL.pdf) · [`AR4_ARM_COMMANDS.md`](docs/AR4_ARM_COMMANDS.md) | Arm manual: `arm` commands, MoveIt, remote, calibrate, troubleshooting |
 | [`docs/ARM_TRAY_PICK.md`](docs/ARM_TRAY_PICK.md) | Joint zero trim, tray teaching and picking, measured results |
 | [`docs/RPS_GAME.md`](docs/RPS_GAME.md) | Rock-paper-scissors game |
 | [`docs/SHOW.md`](docs/SHOW.md) · [`docs/MISSION.md`](docs/MISSION.md) | Tray A → B show, one round at a time (`arm show`, `arm up`) · On-site setup · Event network |
 | [`docs/AMAZINGHAND.md`](docs/AMAZINGHAND.md) | AmazingHand |
 | [`docs/PI_DOCKER.md`](docs/PI_DOCKER.md) | ROS 2 on the Raspberry Pi (Docker) |
+| [`docs/BASE_SAFETY.md`](docs/BASE_SAFETY.md) · [`docs/wiring_encoders.md`](docs/wiring_encoders.md) | Base stop layers + lidar guard · wheel encoders |
+| [`docs/RUN.md`](docs/RUN.md) | Sim and test commands on the PC (WSL) |
 | [`docs/plan.md`](docs/plan.md) · [`docs/roadmap.html`](docs/roadmap.html) | Plan / roadmap |
 | [`docs/power_budget.xlsx`](docs/power_budget.xlsx) · [`docs/wiring_relay_motor_4wd.md`](docs/wiring_relay_motor_4wd.md) | Power budget / base wiring |
 | [`docs/SYSTEM_WIRING.pdf`](docs/SYSTEM_WIRING.pdf) · [`.png`](docs/SYSTEM_WIRING.png) | Full system wiring diagram: Pi 5 + USB hub, arms, hands, camera, lidar, Mega, remote, relays, motors, encoders, 5 V (hands) / 24 V (base) power |
