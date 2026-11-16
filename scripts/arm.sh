@@ -222,6 +222,9 @@ help_text() {
    arm stop                          Stop the program midway (all arms)
    arm remote [item ...] [noguard]   RC remote (keeps running): SWB down = play the next item · SWD down = stop all
                                      item = program name or rps (game round) · moves on only after an item finishes OK
+   arm remote session                Show modes instead: SWD up = greeting · SWB down = rock-paper-scissors · SWB up = greeting
+   arm greet <program> ... [k:=v]    Greeter (keeps running): someone within 2 m facing the camera = random program from the list
+                                     tune: max_dist:=1.5 cooldown:=30 hold:=1.0 · state: ros2 topic echo /greeter/state
    ! No collision check in run / goto (arms can hit each other too) — try new programs at low speed first
 
 ## log บันทึก debug | Event log (arm slip / crash) — to find which pose causes trouble
@@ -287,6 +290,9 @@ help_text() {
                                      Show survives SSH/network drops, RC still works · view: tmux attach -t humanoi
    arm up demo [left|right|both] <program|rps> ...   Arm + hand demo set in tmux: lidar base arms player (rps) remote
                                      SWB = next item · SWD = stop (SWB then replays it) · checks the playlist first
+   arm up greet [left|right|both] <program> ...   Greet show in tmux: lidar base arms player rps greeter remote(show modes)
+                                     SWD up = greeting · SWB down = rock-paper-scissors (raised open hand = a round)
+                                     SWB up = back to greeting · SWD down = stop everything
    arm down                          Stop the set started by arm up (arms hold pose, power stays on)
    ! Show needs: arm start left + player + tray + base + lidar · base moves only with the arm folded
    ! Shows: always use arm up — in a plain SSH window a network drop kills it and you lose control
@@ -353,6 +359,7 @@ case "$cmd" in
     show move_group "MoveIt + RViz      (arm moveit)"
     show "lib/humanoi_base/rc_arm_trigger" "RC switches        (arm remote)"
     show "lib/humanoi_games/rps_game" "RPS game           (arm rps)"
+    show "lib/humanoi_vision/greeter" "Greeter            (arm greet)"
     show "lib/humanoi_games/amazinghand_node" "Hand controller    (arm player / arm rps)"
     show "lib/humanoi_base/relay_bridge" "relay_bridge (Mega)"
     show "lib/humanoi_mission/show run" "Show               (arm show / arm up)"
@@ -592,10 +599,15 @@ EOF
 
   remote)
     # SWB down = play the next playlist item (program name or rps), SWD down = stop (see humanoi_base/rc_arm_trigger.py)
-    items=(); noguard=""
-    for a in "$@"; do if [ "$a" = noguard ]; then noguard=noguard; else items+=("$a"); fi; done
+    # arm remote session = show modes (arm up greet): SWB down = rock-paper-scissors, SWB up = greeting, SWD down = stop
+    items=(); noguard=""; session=0
+    for a in "$@"; do
+      case "$a" in noguard) noguard=noguard ;; session) session=1 ;; *) items+=("$a") ;; esac
+    done
     [ ${#items[@]} -gt 0 ] || items=(1)
     list="${items[*]}"
+    rparams="-p 'playlist:=$list'"
+    [ $session = 1 ] && rparams="-p swb_action:=rps_session" && list="(show modes)"
     if is_running "lib/humanoi_base/rc_arm_trigger"; then
       echo "✗ RC switch listener already running"; exit 1
     fi
@@ -605,15 +617,19 @@ EOF
     if [[ " $list " == *" rps "* ]] && ! is_running "lib/humanoi_games/rps_game"; then
       echo "! 'rps' is in the list but the game isn't running — start it after the player: arm rps"
     fi
-    echo "SWB down = play the next of: $list (moves on only after an item finishes OK) · SWD down = stop · Ctrl+C quits"
+    if [ $session = 1 ]; then
+      echo "Show modes: SWD up = greeting · SWB down = rock-paper-scissors · SWB up = greeting · SWD down = stop · Ctrl+C quits"
+    else
+      echo "SWB down = play the next of: $list (moves on only after an item finishes OK) · SWD down = stop · Ctrl+C quits"
+    fi
     if is_running "lib/humanoi_base/relay_bridge"; then
-      ros_tty ros2 run humanoi_base rc_arm_trigger --ros-args -p playlist:="$list"
+      ros_tty bash -c "ros2 run humanoi_base rc_arm_trigger --ros-args $rparams"
     else
       [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — plug the Mega's USB into the Pi"; exit 1; }
       guard_note "$noguard"
       gp=""; [ -n "$noguard" ] && gp="-p guard.enabled:=false"
       # also start relay_bridge (talks to the Mega) alongside; Ctrl+C stops both
-      ros_tty bash -c "ros2 run humanoi_base relay_bridge --ros-args --params-file $BASE_PARAMS -p port:=$MEGA $gp &         ros2 run humanoi_base rc_arm_trigger --ros-args -p 'playlist:=$list'; kill %1 2>/dev/null"
+      ros_tty bash -c "ros2 run humanoi_base relay_bridge --ros-args --params-file $BASE_PARAMS -p port:=$MEGA $gp &         ros2 run humanoi_base rc_arm_trigger --ros-args $rparams; kill %1 2>/dev/null"
     fi
     ;;
 
@@ -722,6 +738,25 @@ EOF
       ros2 topic pub --once /arm/run std_msgs/msg/String \"{data: '$target'}\" >/dev/null; wait \$E" \
       | sed -n 's/^\(.*:ok\)$/  ✓ \1/p; s/^\(.*:\(error\|stopped\|rejected\).*\)$/  ✗ \1/p' \
       | grep . || echo "  ? no result within 10 minutes — check the arm player window"
+    ;;
+
+  greet)  # greeter: someone facing the robot up close -> play a random program from the list (humanoi_vision/greeter)
+    progs=(); extra=()
+    for a in "$@"; do case "$a" in *:=*) extra+=("-p" "$a") ;; *) progs+=("$a") ;; esac; done
+    if [ ${#progs[@]} -eq 0 ]; then
+      echo "Usage: arm greet <program> ... [name:=value ...]   e.g. arm greet hello_pose wave2 max_dist:=1.5 cooldown:=30"
+      echo "  random program each time someone within max_dist (2 m) faces the camera · program names: arm list"; exit 1
+    fi
+    is_running "lib/humanoi_vision/greeter" && { echo "✗ greeter already running"; exit 1; }
+    check_items "${progs[@]}" || { echo "✗ fix the programs above first"; exit 1; }
+    is_running "lib/ar_program/arm_program" || echo "! program player not running — faces are seen but nothing plays (arm player)"
+    echo "Greeter: ${progs[*]} — keep this window open, Ctrl+C stops · state: ros2 topic echo /greeter/state"
+    run="ros2 run humanoi_vision greeter --ros-args -p 'programs:=${progs[*]}' ${extra[*]}"
+    if is_running astra_camera; then
+      ros_tty bash -c "$run"
+    else  # start the camera too (Ctrl+C stops both)
+      ros_tty bash -c "ros2 launch humanoi_description camera.launch.py > /tmp/greet_camera.log 2>&1 & sleep 6; $run; kill %1 2>/dev/null"
+    fi
     ;;
 
   rps)  # rock-paper-scissors game (ros2_ws/src/humanoi_games) — manual: docs/RPS_GAME.md
@@ -986,6 +1021,43 @@ EOF
       for _ in $(seq 1 "$3"); do is_running "$1" && return 0; sleep 1; done
       echo "✗ $2 didn't come up within $3 seconds — check that window: tmux attach -t $S"; return 1
     }
+    if [ "${1:-}" = greet ]; then  # show set: greeting by face + rock-paper-scissors from the RC remote (show modes)
+      shift
+      which=left; case "${1:-}" in left|right|both) which=$1; shift ;; esac
+      progs=("$@")
+      if [ ${#progs[@]} -eq 0 ]; then
+        echo "Usage: arm up greet [left|right|both] <greeting program> ...   e.g. arm up greet left hello_pose wave2"
+        echo "  SWD up = greeting (someone facing the robot = random program) · SWB down = rock-paper-scissors"
+        echo "  (raised open hand = play a round) · SWB up = back to greeting · SWD down = stop everything"; exit 1
+      fi
+      if tmux has-session -t "$S" 2>/dev/null; then echo "Set already running — view: tmux attach -t $S · stop: arm down"; exit 0; fi
+      echo "Checking..."; check_items "${progs[@]}" rps || { echo "✗ fix the items above first (nothing started)"; exit 1; }
+      [ -e "$MEGA" ] || { echo "✗ Mega not found ($MEGA) — the RC switches come through the Mega"; exit 1; }
+      echo "Starting the greet show in tmux '$S' (arms: $which · greetings: ${progs[*]}):"
+      echo "  lidar → base (RC switches + guard) → arm start → player → rps game (camera) → greeter → remote (show modes)"
+      echo " • Arms calibrated (no arm power cut since) · space around the arms clear · RC remote on"
+      echo " • SWD up = greeting · SWB down = rock-paper-scissors (raised open hand = a round) · SWB up = greeting · SWD down = stop"
+      echo " • Watch: tmux attach -t $S (Ctrl+B then n = next window · Ctrl+B then d = detach, keeps running)"
+      read -r -p "Ready? Press Enter (cancel: Ctrl+C) " _
+      win lidar lidar
+      wait_for ldlidar "lidar" 20 || echo "  ! no lidar — the guard then blocks all wheel moves (arms + hands still work)"
+      win base base; wait_for "lib/humanoi_base/relay_bridge" "base" 20 || exit 1
+      if [ "$which" = both ]; then win arms start; else win arms start "$which"; fi
+      for a in left right; do
+        [ "$which" = both ] || [ "$which" = "$a" ] || continue
+        wait_for "__node:=${a}_controller_manager" "$a arm" 40 || exit 1
+      done
+      sleep 8  # the arm controllers load their controllers
+      win player player; wait_for "lib/ar_program/arm_program" "program player" 30 || exit 1
+      sleep 3; win rps rps camera replay_gesture:=paper replay_timeout:=0
+      wait_for "lib/humanoi_games/rps_game" "rps game" 40 || exit 1
+      wait_for astra_camera "camera" 30 || exit 1
+      win greet greet "${progs[@]}"; wait_for "lib/humanoi_vision/greeter" "greeter" 30 || exit 1
+      win remote remote session; wait_for "lib/humanoi_base/rc_arm_trigger" "RC switches" 20 || exit 1
+      tmux select-window -t "$S:remote"
+      echo "✓ All up — flick SWD up to start greeting · view: tmux attach -t $S · stop the whole set: arm down"
+      exit 0
+    fi
     if [ "${1:-}" = demo ]; then  # arm + hand demo set: programs (+ the game) played one by one from the RC remote
       shift
       which=both; case "${1:-}" in left|right|both) which=$1; shift ;; esac
@@ -1061,7 +1133,7 @@ EOF
   down)  # stop the show set started with arm up (Ctrl+C per window, reverse order) — arms hold their pose, power stays on
     S=humanoi
     command -v tmux >/dev/null && tmux has-session -t "$S" 2>/dev/null || { echo "No show set running (arm up)"; exit 0; }
-    for w in show remote rps tray player arms base lidar; do
+    for w in show remote greet rps tray player arms base lidar; do
       tmux list-windows -t "$S" -F '#W' | grep -qx "$w" || continue
       echo "Stopping $w ..."
       tmux send-keys -t "$S:$w" C-c

@@ -34,6 +34,8 @@ ARGS = {
     "pump_count": ("3", "how many up-down strokes"),
     "robot_choice": ("random", "random | rock | paper | scissors (forces the robot's gesture, for testing/shows)"),
     "replay_timeout": ("60.0", "after the game, how many seconds to wait for a raised index finger (= play again) — 0 = wait forever"),
+    "replay_gesture": ("point", "player gesture that starts the next round: point (index finger) | paper (open hand) | ..."),
+    "replay_hold": ("0.8", "how long that gesture must be held (s)"),
 }
 
 
@@ -51,6 +53,8 @@ def generate_launch_description():
                 "pump_count": cfg["pump_count"],
                 "robot_choice": cfg["robot_choice"],
                 "replay_timeout": cfg["replay_timeout"],
+                "replay_gesture": cfg["replay_gesture"],
+                "replay_hold": cfg["replay_hold"],
                 "player_source": PythonExpression(
                     ["'random' if '", cfg["player"], "' == 'random' else 'camera'"]),
             }]),

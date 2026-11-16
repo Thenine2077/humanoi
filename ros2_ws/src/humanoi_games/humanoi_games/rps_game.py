@@ -19,6 +19,9 @@
 หัวข้อ
   /rps/play            (sub, Empty)   เริ่ม 1 ตา (ระหว่างเล่นอยู่ไม่รับซ้ำ)
   /rps/stop            (sub, Empty)   หยุดกลางคัน แขนหยุดที่ตำแหน่งปัจจุบัน
+  /rps/session         (sub, String)  โหมดโชว์: start = แขนไปท่าตั้งแล้วรอผู้เล่นชูมือ (replay_gesture) ค้าง = เริ่มตา
+                                      ไม่จำกัดเวลา (จบตาแล้วรอแบบเดิมอีก) · end = จบเกม (rc_arm_trigger swb_action:=rps_session)
+                                      ท่าชูมือต้อง "ลงแล้วชูใหม่" หลังเริ่มรอ — มือที่ค้างจากตาก่อนไม่นับ
   /rps/player_gesture  (sub, String)  ท่าผู้เล่นทีละเฟรม rock|paper|scissors|point|none (rps_vision หรือพิมพ์ส่งเอง)
   /rps/state           (pub, String)  idle | ready | pump:<ตาที่>:<วินาทีของแต่ละจังหวะ,...> (แขนเริ่มเป่า)
                                       | beat:1..3 | reveal:<ท่าหุ่น> | result:<ผล>:<ท่าหุ่น>:<ท่าผู้เล่น|none>
@@ -148,10 +151,14 @@ class RpsGame(Node):
         self.stop_flag = threading.Event()
         self.goal_handle = None
         self.replay_until = 0.0  # เวลา (monotonic) ที่ยังรับนิ้วชี้ = เล่นใหม่ · 0 = ไม่รับ
+        self.accept_since = 0.0  # เริ่มรับท่าเล่นใหม่ตั้งแต่เมื่อไร — ต้องเห็นมือ "ลง" หลังเวลานี้ก่อนชูค้าง (rps_logic.fresh_hold)
         self.create_timer(0.5, self._check_replay_timeout, callback_group=cb)
         self.create_subscription(JointState, "/joint_states", self._on_js, 10, callback_group=cb)
         self.create_subscription(Empty, "/rps/play", self._on_play, 10, callback_group=cb)
         self.create_subscription(Empty, "/rps/stop", self._on_stop, 10, callback_group=cb)
+        # โหมดโชว์ (rc_arm_trigger swb_action:=rps_session): "start" = แขนไปท่าตั้งแล้วรอผู้เล่นชูมือ (replay_gesture)
+        # ค้างไว้ = เริ่มตา ไม่จำกัดเวลา · "end" = จบเกม (หยุดถ้ากำลังเล่น) แขนค้างที่เดิม
+        self.create_subscription(String, "/rps/session", self._on_session, 10, callback_group=cb)
         self.create_subscription(String, "/rps/player_gesture", self._on_player, 50, callback_group=cb)
         self.tf = Buffer()
         TransformListener(self.tf, self)
@@ -182,9 +189,61 @@ class RpsGame(Node):
         if self.busy or now > self.replay_until:
             return
         hold = float(self.get_parameter("replay_hold").value)
-        if rps_logic.held(list(self.samples), now - hold, now, self.get_parameter("replay_gesture").value):
-            self.get_logger().info("ผู้เล่นชูนิ้วชี้ — เล่นตาใหม่")
+        gesture = self.get_parameter("replay_gesture").value
+        if rps_logic.fresh_hold(list(self.samples), self.accept_since, now, hold, gesture):
+            self.get_logger().info(f"ผู้เล่นชูมือ ({gesture}) ค้างไว้ — เริ่มตาใหม่")
             self._start()
+
+    def _on_session(self, msg):
+        cmd = msg.data.strip()
+        if cmd == "start":
+            with self.lock:
+                if self.busy:
+                    self.get_logger().warn("/rps/session start — กำลังเล่นอยู่ ไม่รับ")
+                    return
+                self.busy = True
+                self.replay_until = 0.0
+                self.stop_flag.clear()
+            threading.Thread(target=self._session_start, daemon=True).start()
+        elif cmd == "end":
+            self.get_logger().info("/rps/session end — จบเกม")
+            self._on_stop(Empty())
+        else:
+            self.get_logger().warn(f"/rps/session '{cmd}' — รับแค่ start | end")
+
+    def _session_start(self):
+        """โหมดโชว์: แขนไปท่าตั้ง มือง้าง แล้วรอผู้เล่นชูมือค้าง (ไม่จำกัดเวลา) = เริ่มตา"""
+        ok = False
+        try:
+            p = self._params()
+            data = programs.load(p["programs_file"])
+            ready = self._pose(data, p["ready_pose"], required=True)
+            if not self.client.wait_for_server(timeout_sec=3.0):
+                raise GameError(f"ไม่พบตัวคุมแขน{ARM_TH[self.arm]} — เปิดระบบแขนก่อน (arm start)")
+            if not all(n in self.current for n in self.joints):
+                raise GameError(f"ยังไม่ได้รับ joint_states ของแขน{ARM_TH[self.arm]}")
+            self._return_poses(data, p)  # ท่าทางกลับต้องสอนครบก่อนขยับ
+            self._hand(p["windup_gesture"])
+            self._state("ready")
+            self._go_ready(data, ready, p)
+            ok = True
+        except Stopped:
+            self.get_logger().warn("เข้าโหมดเกมถูกหยุดกลางทาง")
+        except (GameError, programs.ProgramError) as exc:
+            self.get_logger().error(f"เข้าโหมดเกมไม่ได้: {exc}")
+        except Exception as exc:  # ไม่ให้ thread ตายเงียบแล้ว busy ค้าง
+            self.get_logger().error(f"เข้าโหมดเกมไม่ได้: {type(exc).__name__}: {exc}")
+        finally:
+            self.goal_handle = None
+            with self.lock:
+                self.busy = False
+                if ok:
+                    self.replay_until = math.inf
+                    self.accept_since = time.monotonic()
+            gesture = self.get_parameter("replay_gesture").value
+            self._state("waiting_replay:0" if ok else "idle")
+            if ok:
+                self.get_logger().info(f"พร้อมเล่น — ผู้เล่นชูมือ ({gesture}) ค้างไว้ = เริ่มตา")
 
     def _on_play(self, _msg):
         self._start()
@@ -242,6 +301,7 @@ class RpsGame(Node):
                 if replay:  # จบเกมปกติ — รอนิ้วชี้ = เล่นตาใหม่
                     timeout = float(self.get_parameter("replay_timeout").value)
                     self.replay_until = time.monotonic() + timeout if timeout > 0 else math.inf
+                    self.accept_since = time.monotonic()
             if replay:
                 self._state(f"waiting_replay:{timeout:.0f}")
                 self.get_logger().info(

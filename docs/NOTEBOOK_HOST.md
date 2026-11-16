@@ -60,8 +60,8 @@ to `~/.ssh/authorized_keys`), and sync locally:
 `bash ~/src/Humanoi/scripts/sync_to_pi.sh $USER@localhost`. Never run the robot from the copy itself — `~/Humanoi` is the
 deployed copy, like on the Pi.
 
-A plain `git clone` from GitHub also works, but has only what was pushed. Uncommitted work, including the J1 gear-ratio
-firmware v4, is missing.
+A plain `git clone` of both repos from GitHub works too and is the simplest with no PC around: clone them side by
+side (`~/src/Humanoi`, `~/src/ar4`) and sync locally as above. It has everything that was pushed, robot data included.
 
 ## 3. System packages (notebook)
 
@@ -161,10 +161,13 @@ Paste this into Claude Code on the notebook, and fill in the `<…>` parts (or l
 You're setting up this notebook to run the Humanoi robot (two AR4 arms + AmazingHand hands + mecanum base, ROS 2 Jazzy
 in Docker) in place of its Raspberry Pi, whose USB ports keep dropping devices. Reply to me in Thai.
 
-The code: <the Humanoi and ar4 folders are at ~/src/Humanoi and ~/src/ar4 | will be synced from my PC over SSH | clone
-https://github.com/Thenine2077/humanoi and https://github.com/Thenine2077/humanoi-ar4-arm (folder named ar4)>.
+The code: clone https://github.com/Thenine2077/humanoi to ~/src/Humanoi and
+https://github.com/Thenine2077/humanoi-ar4-arm to ~/src/ar4 (side by side; the arm folder must be named exactly "ar4").
+They include the robot's taught data — treat them as the source of truth.
 
-1. Read Humanoi/CLAUDE.md, docs/HANDOFF.md and docs/NOTEBOOK_HOST.md first — follow NOTEBOOK_HOST.md step by step.
+1. Read ~/src/Humanoi/CLAUDE.md and docs/HANDOFF.md (section 0 = where things stand) first, then follow
+   docs/NOTEBOOK_HOST.md step by step. With no PC on the network: install openssh-server, give this user a key that
+   logs in to itself, then bash ~/src/Humanoi/scripts/sync_to_pi.sh $USER@localhost builds the deployed copy ~/Humanoi.
 2. First check the machine: `cat /etc/os-release` must be Ubuntu 24.04 on x86-64, installed (not a live USB), with
    ≥ 40 GB free. If it's Windows, stop and tell me (see section 0 of the guide) — don't try usbipd for the full robot.
 3. Anything needing sudo: I type the password myself. Put sudo steps in the repo scripts or give me the exact command;
@@ -177,7 +180,11 @@ https://github.com/Thenine2077/humanoi and https://github.com/Thenine2077/humano
    - Ask me before anything that moves hardware (calibrate, jog, start, run, base, flashing firmware) — I'm at the robot,
      you aren't. Read-only checks (arm check, arm ports, arm hand-scan, lsusb, journalctl) are fine.
 6. Both GitHub repos are public: never commit secrets, passwords, email addresses or IP addresses. Commit or push only
-   when I ask. Taught data goes back to my PC with scripts/pull_site_data.sh (run on the PC).
-7. When done, report: which steps passed, what arm check / arm ports / arm hand-scan show, and anything that differs from
+   when I ask. Commit as the GitHub account Thenine2077 with its noreply address (GitHub → Settings → Emails shows
+   it; set git config user.name / user.email in both repos — ask me for it), and end commit messages with a
+   Co-Authored-By line for the assistant. Taught data: bash scripts/pull_site_data.sh $USER@localhost from
+   ~/src/Humanoi brings it into the clones — then commit it when I ask.
+7. The goal after setup is the greet show (docs/GREET_SHOW.md): arm up greet left <programs>.
+8. When done, report: which steps passed, what arm check / arm ports / arm hand-scan show, and anything that differs from
    the guide (fix the guide if it's wrong).
 ```

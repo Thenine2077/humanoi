@@ -228,6 +228,7 @@ arm up demo left hello_pose rps          # or the whole demo set in tmux, steppe
 | [`docs/PI_DOCKER.md`](docs/PI_DOCKER.md) | ROS 2 on the Raspberry Pi (Docker) |
 | [`docs/PI_REBUILD.md`](docs/PI_REBUILD.md) | Rebuilding the Pi from scratch on a new SD card, step by step |
 | [`docs/NOTEBOOK_HOST.md`](docs/NOTEBOOK_HOST.md) | Running the robot from an Ubuntu 24.04 notebook instead of the Pi (same image and `arm` CLI), with a setup prompt for an AI assistant |
+| [`docs/GREET_SHOW.md`](docs/GREET_SHOW.md) | Greet show: face greeting + rock-paper-scissors switched from the RC remote (`arm up greet`) |
 | [`docs/BASE_SAFETY.md`](docs/BASE_SAFETY.md) · [`docs/wiring_encoders.md`](docs/wiring_encoders.md) | Base stop layers + lidar guard · wheel encoders |
 | [`docs/RUN.md`](docs/RUN.md) | Sim and test commands on the PC (WSL) |
 | [`docs/plan.md`](docs/plan.md) · [`docs/roadmap.html`](docs/roadmap.html) | Plan / roadmap |

@@ -42,6 +42,17 @@ def held(samples, t_from, t_to, gesture, min_frames=5, min_share=0.8):
     return len(seen) >= min_frames and seen.count(gesture) / len(seen) >= min_share
 
 
+def fresh_hold(samples, since, now, hold, gesture, min_frames=5, min_share=0.8):
+    """Did the player raise `gesture` *after* `since` and hold it for `hold` seconds? (raised hand = start a round)
+
+    Needs a frame without that gesture after `since` and before the hold began: a hand still up from the last round
+    (e.g. it showed paper) doesn't start the next one by itself — the player has to lower it and raise it again
+    """
+    if not any(since <= t < now - hold and g != gesture for t, g in samples):
+        return False
+    return held(samples, now - hold, now, gesture, min_frames, min_share)
+
+
 def pump_plan(ready, joint, amplitude, count, speed, accel, trapezoid):
     """Arm plan for the 3-beat chant: from the ready pose, raise joint `joint` by amplitude (rad) and back down, count times
 

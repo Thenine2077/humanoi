@@ -82,6 +82,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-pip pyt
          mediapipe==1.1.1 "absl-py~=2.3" "flatbuffers~=25.9" certifi \
     && rm -rf /var/lib/apt/lists/*
 
+# Show greeter (humanoi_vision/greeter): OpenCV's frontal-face Haar cascades (opencv-data) — face detection on the CPU
+RUN apt-get update && apt-get install -y --no-install-recommends opencv-data \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh \
     && echo 'source /opt/ros/jazzy/setup.bash' >> /root/.bashrc \

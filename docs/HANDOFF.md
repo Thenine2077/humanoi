@@ -3,8 +3,58 @@
 What someone (a person or an AI assistant) taking over Humanoi needs to know: where things live, how code and robot data
 move, the hardware state, the safety rules learned the hard way, known gotchas, and the open work.
 
-Last recorded work: **6 Nov 2026** · notes written 11 Nov 2026. Hardware changes faster than these notes — confirm anything
-marked "as of" with the owner before relying on it.
+Last recorded work: **16 Nov 2026** (section 0 below) · the rest was written 11 Nov 2026. Hardware changes faster than these
+notes — confirm anything marked "as of" with the owner before relying on it.
+
+---
+
+## 0. Where things stand (16 Nov 2026) — work is moving to a notebook
+
+**The Pi can't hold the arms' USB**, so the robot is being moved to a notebook. What is known:
+
+- Boards wired into the arms (both Teensys, the CH340 Nano) connect to the Pi and drop 0–3 s later, on every port, with
+  the arm power off too, through a self-powered hub too, and after a full power cut. The Pi's supply is the official
+  adapter and reads fine (5.15 V, never throttled, no over-current). A mouse and an empty hub stay connected.
+- The same boards and cables are stable on the PC: jog, calibrate and firmware flashing all work there.
+- No software on the Pi touches the ports (no process opens them, no udev rule, ModemManager / brltty off).
+- **Untested suspect: a ground / leakage difference** between the arm's 24 V supply and the Pi (the Pi's adapter has no
+  earth, the PC does). Tests not run yet: unplug the arm supply from the wall and plug the Teensy into the Pi; AC volts
+  between the Pi's USB shell and the arm GND; tie the two GNDs before plugging USB. Until this is understood, measure
+  before connecting the arms to any new computer (section 4).
+
+**Three ways to run the robot now**
+
+| Way | Covers | Guide |
+|---|---|---|
+| Ubuntu 24.04 notebook, same Docker image + `arm` CLI | everything except YOLO (no Hailo) — **needed for the greet show** | [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md) |
+| Windows + WSL (`scripts/arm_pc.sh`) | arms with RViz/MoveIt/teach/calibrate; hands simulated; no base, lidar, camera | header of `arm_pc.sh` |
+| Windows Python only (`tools/pc_demo/pc_demo.py`) | arms (wiggle, taught poses, programs, keyboard teach) + wheels; no hands, no lidar guard | header of `pc_demo.py` |
+
+**Done 12–16 Nov**
+
+- Pi rebuilt on a new SD card (trixie, image, workspace, camera rules, Hailo 75 fps) — [`PI_REBUILD.md`](PI_REBUILD.md);
+  `scripts/setup_pi_host.sh` also sets up an Ubuntu 24.04 host; the image and workspace build on x86-64.
+- Arm firmware `AR4_ROS2_seq` v4 (answers `JVseq4`): J1 gearbox ratio in EEPROM (`JG`, `ar_ports.py --gear`) for the right
+  arm's new 139:1 J1 motor; J6 may search 1.6× its range for its switch (`CAL_TRAVEL_MULT`, was 1.15 for every joint —
+  the left J6 stopped short). **Left Teensy: flashed 16 Nov** (name, directions, trims kept; JG 10) and fully calibrated
+  afterwards. **Right Teensy: v4 from 12 Nov** (JG 139) without the J6 change — flash
+  `C:\ar4_fw\AR4_ROS2_seq\AR4_ROS2_seq_v4b.hex` (PC only) or rebuild from the repo if its J6 stops short too.
+- `ar_calibrate.py` / `ar_ports.py`: the move to the after-calibrate pose and long jogs timed out although the joint had
+  arrived — the firmware reports positions ×1.024 but drives the motor unscaled, so one MT leaves the reported angle
+  2.4 % of the travel past the target. They now resend the target until it settles, as ROS does.
+- Greet show: a face looking at the robot plays a random program; SWB opens rock-paper-scissors (raised open hand = a
+  round); SWD stops — [`GREET_SHOW.md`](GREET_SHOW.md). Passed on simulated arms (15 checks), **not yet on the robot**.
+- Commits are authored as the GitHub account's noreply address (`git config user.name` / `user.email` in both repos).
+
+**Next, in order**
+
+1. Notebook: install Ubuntu 24.04, follow `NOTEBOOK_HOST.md` (its last section is a prompt for an AI assistant there).
+   The image has to be built there once (it now includes `opencv-data` for the greeter).
+2. Do the 0 V / AC ground measurements before the first arm USB connection to the notebook.
+3. `arm check` → calibrate left → `arm up greet left <programs>` and tune the greeter with people in front of the camera.
+4. Right arm J1: step pulses don't reach the new SERVO42C (driver's own Cal turns the motor; the board's JG is 139) —
+   wiring between the Teensy board and the driver's Stp/Dir/En is the open question.
+5. After every teaching session pull the robot data back and commit it (it lives on whichever machine drives the arms).
 
 ---
 
@@ -34,12 +84,13 @@ appear. No credentials are kept in the repos — get them from the owner.
 Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in front, e.g.
 `docker exec humanoi_ros /entrypoint.sh ros2 topic list` — otherwise `ros2` is not found.
 
-## 3. Hardware state (as of 6 Nov 2026)
+## 3. Hardware state (as of 6 Nov 2026 — newer items are in section 0)
 
 - **12 Nov 2026: the Pi's SD card died** and nothing could be recovered from it. Rebuild with [`PI_REBUILD.md`](PI_REBUILD.md).
   The robot data in the repos is from the last pull (26–29 Oct); anything taught on the Pi after that is lost.
 - **13 Nov 2026: the rebuilt Pi drops every USB device 1–3 s after it connects** — all ports, both controllers, survives a
-  power cut; the same boards and cables stay connected on the PC, and no Pi software touches the ports. Cause unknown.
+  power cut; the same boards and cables stay connected on the PC, and no Pi software touches the ports. Cause unknown
+  (16 Nov: only boards wired into the arms drop, a mouse stays — details and the untested ground suspect in section 0).
   Stand-in: an Ubuntu 24.04 notebook running the same image and `arm` CLI — [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md).
 
 - **Left arm = the working show arm.** Calibrated, zero trims set, camera/tray grasp taught, rock-paper-scissors poses taught.
@@ -126,6 +177,7 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 | Show controller (mock robot, ~8 min) | `bash tools/show_sim/run_show_tests.sh` | same |
 | Demo playlist | `python3 tools/demo_test/test_demo_playlist.py` · `ROS_DOMAIN_ID=77 python3 tools/demo_test/test_rc_trigger_ros.py` | Python / ROS |
 | Site-data sync | `python tools/site_data_test/test_site_data.py` | Python |
+| Greet show (show modes, greeter logic, raised-hand start · end-to-end on simulated arms) | `python3 tools/demo_test/test_show_modes.py` · `ROS_DOMAIN_ID=77 python3 tools/demo_test/test_greet_show_ros.py <programs.yaml>` | Python / ROS (+ opencv-data) |
 
 The test suites use their own `ROS_DOMAIN_ID`, so they can't reach a real robot. Try arm features with simulated arms
 (`arm start sim` on the PC) before the real robot.

@@ -21,6 +21,12 @@ Guards against accidental commands
 relay_bridge (Mega) and arm_program (arm) must be running too (+ the game for "rps": arm rps)
   ros2 run humanoi_base rc_arm_trigger --ros-args -p program_swb:=1
   ros2 run humanoi_base rc_arm_trigger --ros-args -p playlist:="hello wave rps"
+
+swb_action:=rps_session (arm up greet) — show modes instead of a playlist (humanoi_base/show_modes.py):
+  SWB down = rock-paper-scissors session (arm to its ready pose, a raised hand starts each round) · SWB up = back to
+  greeting (humanoi_vision/greeter plays a program when someone faces the robot) · SWD down = stop everything, held
+  down = nothing starts · mode on /show/mode (String, latched): greet | rps | stopped
+  ros2 run humanoi_base rc_arm_trigger --ros-args -p swb_action:=rps_session
 """
 import time
 
@@ -28,9 +34,13 @@ import rclpy
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Empty, String
 
 from humanoi_base.demo_playlist import RPS, Playlist, parse_items, program_ok, rps_ok
+from humanoi_base.show_modes import ShowModes
+
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)  # late subscribers get the current mode
 
 
 class Switch:
@@ -59,6 +69,9 @@ class RcArmTrigger(Node):
         self.declare_parameter("playlist", "", ParameterDescriptor(dynamic_typing=True))  # "a b rps" — empty = program_swb
         self.declare_parameter("busy_timeout", 300.0)  # s without a result = assume lost, accept SWB again
         self.declare_parameter("state_topic", "motor_state")
+        self.declare_parameter("swb_action", "playlist")  # playlist | rps_session (show modes, see the header)
+        self.session = self.get_parameter("swb_action").value == "rps_session"
+        self.modes = ShowModes()
         items = parse_items(self.get_parameter("playlist").value) or [str(self.get_parameter("program_swb").value)]
         self.playlist = Playlist(items, float(self.get_parameter("busy_timeout").value))
 
@@ -72,14 +85,22 @@ class RcArmTrigger(Node):
         self.rps_play_pub = self.create_publisher(Empty, "/rps/play", 10)
         self.rps_stop_pub = self.create_publisher(Empty, "/rps/stop", 10)
         self.demo_pub = self.create_publisher(String, "/demo/state", 10)
+        self.session_pub = self.create_publisher(String, "/rps/session", 10)
+        self.mode_pub = self.create_publisher(String, "/show/mode", LATCHED)
+        if self.session:
+            self.mode_pub.publish(String(data=self.modes.mode))
         self.create_subscription(
             String, self.get_parameter("state_topic").value, self.on_state, 50)
         self.create_subscription(String, "/arm/done", self.on_done, 10)
         self.create_subscription(String, "/rps/result", self.on_rps_result, 10)
         self.create_subscription(String, "/rps/state", self.on_rps_state, 10)
         self.create_timer(1.0, self.publish_state)
-        self.get_logger().info(
-            f"rc_arm_trigger ready — SWB flip down = play next: {self.playlist.describe()} · SWD flip down = stop")
+        if self.session:
+            self.get_logger().info("rc_arm_trigger ready (show modes) — SWD up = greeting · SWB down = rock-paper-scissors "
+                                   "· SWB up = back to greeting · SWD down = stop everything · now: stopped until SWD is seen up")
+        else:
+            self.get_logger().info(
+                f"rc_arm_trigger ready — SWB flip down = play next: {self.playlist.describe()} · SWD flip down = stop")
 
     def on_state(self, msg):
         line = msg.data.strip()
@@ -101,6 +122,10 @@ class RcArmTrigger(Node):
         if not lost and d == "-":
             d = None
 
+        if self.session:
+            self.apply_modes(self.modes.update(b, d, lost))
+            return
+
         # SWD first — if both flip in the same cycle, stop wins
         if d is not None and self.swd.update(d):
             self.stop_pub.publish(Empty())
@@ -112,6 +137,23 @@ class RcArmTrigger(Node):
                 self.get_logger().warn("SWB flipped down but SWD is down (stop) -> not firing; raise SWD first")
             else:
                 self.fire()
+
+    def apply_modes(self, actions):
+        for act in actions:
+            if act == "stop_arm":
+                self.stop_pub.publish(Empty())
+            elif act == "rps_stop":
+                self.rps_stop_pub.publish(Empty())
+            elif act in ("rps_start", "rps_end"):
+                if act == "rps_start" and self.session_pub.get_subscription_count() == 0:
+                    self.get_logger().error("SWB: rock-paper-scissors game is not running (arm rps) — nothing to start")
+                self.session_pub.publish(String(data=act[4:]))
+            elif isinstance(act, tuple) and act[0] == "mode":
+                self.mode_pub.publish(String(data=act[1]))
+                text = {"greet": "greeting (someone facing the robot = a program)",
+                        "rps": "rock-paper-scissors (arm to ready pose, raised hand = play)",
+                        "stopped": "STOPPED (arm + game stopped)"}[act[1]]
+                (self.get_logger().warn if act[1] == "stopped" else self.get_logger().info)(f"mode -> {text}")
 
     def fire(self):
         nxt = self.playlist.current()
@@ -154,6 +196,9 @@ class RcArmTrigger(Node):
         self.publish_state()
 
     def publish_state(self):
+        if self.session:
+            self.demo_pub.publish(String(data=f"mode:{self.modes.mode}"))
+            return
         now = time.monotonic()
         state = f"playing:{self.playlist.running}" if self.playlist.busy(now) else "ready"
         self.demo_pub.publish(String(data=f"{state} next:{self.playlist.current()} list:{' '.join(self.playlist.items)}"))

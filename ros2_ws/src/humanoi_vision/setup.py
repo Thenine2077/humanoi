@@ -31,6 +31,7 @@ setup(
             "tray_detector = humanoi_vision.tray_detector:main",
             "tray_teach = humanoi_vision.tray_teach:main",
             "tray_pick = humanoi_vision.tray_pick:main",
+            "greeter = humanoi_vision.greeter:main",
         ],
     },
 )
