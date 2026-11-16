@@ -36,6 +36,12 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 
 ## 3. Hardware state (as of 6 Nov 2026)
 
+- **12 Nov 2026: the Pi's SD card died** and nothing could be recovered from it. Rebuild with [`PI_REBUILD.md`](PI_REBUILD.md).
+  The robot data in the repos is from the last pull (26–29 Oct); anything taught on the Pi after that is lost.
+- **13 Nov 2026: the rebuilt Pi drops every USB device 1–3 s after it connects** — all ports, both controllers, survives a
+  power cut; the same boards and cables stay connected on the PC, and no Pi software touches the ports. Cause unknown.
+  Stand-in: an Ubuntu 24.04 notebook running the same image and `arm` CLI — [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md).
+
 - **Left arm = the working show arm.** Calibrated, zero trims set, camera/tray grasp taught, rock-paper-scissors poses taught.
   Some poses load J1 more than the calibration sweep does (`arm j1-load`): rps_ready ~101 %, lose_pose / wave ~105–107 %,
   cam_ca1 ~118 % — re-teach them lower.
@@ -100,7 +106,8 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 ## 6. Open work, roughly in priority order
 
 1. Right arm: fit the J1 motor → direction check → calibrate → re-trim J5 → re-teach poses → two-arm demos.
-2. Free SD space, then `rebuild_image.sh build` → `switch`, then `arm check`.
+2. Rebuild the Pi on a new SD card (`docs/PI_REBUILD.md`) — the fresh image build also ends the runtime-installed-packages
+   problem below — then `arm check`, and pull robot data back after every teaching session.
 3. Run demo mode (`arm up demo ...`) on the real arms. `arm up` needs tmux (`arm check` reports it; install with
    `sudo apt install tmux`). Set up the event network with `scripts/show-net.sh` (needs the owner's Wi-Fi and sudo).
 4. Re-teach the left-arm poses above the J1 load reference.
