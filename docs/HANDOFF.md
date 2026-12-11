@@ -3,12 +3,16 @@
 What someone (a person or an AI assistant) taking over Humanoi needs to know: where things live, how code and robot data
 move, the hardware state, the safety rules learned the hard way, known gotchas, and the open work.
 
-Last recorded work: **11 Dec 2026** (section 0 below) · the rest was written 11 Nov 2026. Hardware changes faster than these
-notes — confirm anything marked "as of" with the owner before relying on it.
+Last recorded work: **11 Dec 2026** (section 0 below — the Pi's USB fix found on the PC side, and the notebook period)
+· the rest was written 11 Nov 2026. Hardware changes faster than these notes — confirm anything marked "as of" with the
+owner before relying on it.
 
 ---
 
 ## 0. Where things stand (11 Dec 2026)
+
+Two machines worked in parallel until 11 Dec: the PC side tracked down the Pi's USB drops, while the robot itself ran on
+the Ubuntu notebook at the event. Both parts are below; the merged to-do list is at the end of this section.
 
 **The Pi's USB drops are solved: it was the USB cables.** From 13 Nov the rebuilt Pi dropped the arm boards within 0–3 s
 or never enumerated them, while the same boards and cables stayed connected to the PC. On 11 Dec a short, known-good data
@@ -42,6 +46,41 @@ the Pi (nothing opens the ports, no udev rule, ModemManager / brltty off, new de
 | Windows + WSL (`scripts/arm_pc.sh`) | arms with RViz/MoveIt/teach/calibrate; hands simulated; no base, lidar, camera | header of `arm_pc.sh` |
 | Windows Python only (`tools/pc_demo/pc_demo.py`) | arms (wiggle, taught poses, programs, keyboard teach) + wheels; no hands, no lidar guard | header of `pc_demo.py` |
 
+### The notebook period (17 Nov – 11 Dec) — the robot ran on the notebook
+
+**Setup:** the Ubuntu 24.04 notebook (RTX 2050) drives everything and holds the robot data. Code lives in `~/src/Humanoi`
+and `~/src/ar4` (these repos); the deployed copy `~/Humanoi` is what runs. Edit in `~/src`, copy to `~/Humanoi`
+(`sync_to_pi.sh $USER@localhost`, or file by file), rebuild the package in the container. Taught data goes the other way:
+`pull_site_data.sh $USER@localhost`, then commit. The `arm` alias is in both `~/.bashrc` and `~/.zshrc` (shell is zsh now).
+
+**New since 16 Nov** (all deployed and committed 11 Dec)
+- `arm help quick` — the everyday commands at the event. `arm start sim` — both arms simulated (MoveIt / preview, robot still).
+- Left arm programs: `greeting` (more finger moves: ripple, count, beckon, rockon, two, three), `greeting_simple` (old),
+  `bye_bye` (waves with poses bye1/bye2 from move_readyP2). `greet_wave` / show `greet_turn` need pose
+  **`greet_stow_L`, never taught** → `arm teach left greet_stow_L`.
+- Right arm without calibration: `arm raw right <program> [N] --joints 2346` (`right_dance` ~41 s, `right_h`), poses are
+  board numbers (`raw_programs.yaml`) — **valid only if the arm was powered on at its rest pose**; `arm raw right teach`,
+  `arm raw right list` (shows numbers), `arm raw right limit 3 -89 100` (the vendor range is too tight when uncalibrated).
+- Right J1 (SERVO42C + 139:1 gearbox, board JG 139): driver fixed 1 Dec — menu **En = Hold** (nothing drives EN) and
+  **MStep = 2** (firmware counts 400 pulses/turn); its own Cal must be done on the bare motor (fitting the gearbox once
+  disturbed the magnet gap). **Speed:** 11.25°/s at the joint = ~1040 motor rpm, and calibrate runs J1 at that speed too
+  → if the motor lags, the closed-loop driver keeps turning after the board stops (past the switch). Planned fix, not done:
+  a lower right-arm-only J1 cap in `joint_speed.yaml` (calibrate's switch search is clamped by the board's speed cap).
+  `arm speed-test right 1 [deg] [5,10,15] [accel=]` measures what the motor follows (stops in place on Ctrl+C).
+  The skip list on the robot was cleared to `right: []` on 1 Dec — check J5 before calibrating all right joints.
+- Hands: both on one board (`5B91030501`) at different bauds (left 250000, right 1000000). Right hand servo ID 8 doesn't
+  answer. `arm hand <gesture> left` fails for a few seconds right after `arm player` starts — not a fault.
+- Rock-paper-scissors: the player is the nearest hand (depth); hands beyond `max_distance:=1.5` m are ignored.
+  YOLO runs on the notebook GPU (`scripts/setup_gpu_yolo.sh`, `gpu_yolo_server.py`); `yolo_node` now logs a bad frame and
+  carries on instead of going silent. Start the game first, then `arm yolo` (the game owns the camera).
+- Base: `arm wheel-speed [FL] [150]` (live rpm + m/s while driving with the remote), `arm wheel-tune left|right` (one side
+  lifted). **Rotation stalls on the floor** (all 4 wheels 0 rpm while the relays are on; forward and lifted wheels fine) —
+  suspect the mecanum roller pattern (square base) or torque; next test: strafe right and see which way it goes.
+  The lidar guard blocked every direction on 20 Nov because of a thin object ~4 cm off the left-rear side.
+  `base.yaml` wheel Ø is 145 mm (the owner uses 150).
+- `arm loop` fixes: no false "stop received", Ctrl+C no longer hangs when the game isn't running.
+  Open: the program player sits at ~60% CPU idle, and one loop round never started (cause unknown) — restart `arm player`.
+
 **Done 12–16 Nov**
 
 - Pi rebuilt on a new SD card (trixie, image, workspace, camera rules, Hailo 75 fps) — [`PI_REBUILD.md`](PI_REBUILD.md);
@@ -64,9 +103,15 @@ the Pi (nothing opens the ports, no udev rule, ModemManager / brltty off, new de
 2. Fix the J6 runaway (above) before running shows.
 3. Sync the code to the Pi and rebuild its image once (`opencv-data` for the greeter is new), then calibrate left →
    `arm up greet left <programs>` and tune the greeter with people in front of the camera.
-4. Right arm J1: step pulses don't reach the new SERVO42C (driver's own Cal turns the motor; the board's JG is 139) —
-   wiring between the Teensy board and the driver's Stp/Dir/En is the open question.
-5. After every teaching session pull the robot data back and commit it (it lives on whichever machine drives the arms).
+4. Right arm J1 (new SERVO42C, JG 139): **driver fixed 1 Dec** — it ignored the pulses because its menu had `En` = L
+   (nothing drives EN — the firmware only sends STEP/DIR → must be **Hold**) and `MStep` = 32 (the firmware counts
+   400 pulses/turn → must be **2**). Its own Cal had failed after the gearbox was fitted (magnet gap) — passes again.
+   Still to do: mount it, `arm jog right 1 1` (1st move toward the switch, else `arm dir right 100000`),
+   `arm calibrate-skip right 5`, calibrate J1, then `arm speed-test right 1` (11.25°/s = ~1040 motor rpm at 139:1).
+   Before calibrating it: give the right arm a lower J1 speed cap (see the notebook period above).
+5. Base: rotation stalls on the floor — strafe test (roller pattern?); teach `greet_stow_L`; right hand servo ID 8;
+   program player ~60% CPU when idle.
+6. After every teaching session pull the robot data back and commit it (it lives on whichever machine drives the arms).
 
 ---
 

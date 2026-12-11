@@ -456,7 +456,7 @@ EOF
     [ $# -ge 2 ] || { cat <<'EOF'
 ใช้: arm program <ชื่อโปรแกรม> <ขั้น1> <ขั้น2> ...
   แต่ละขั้น = <แขนซ้าย>/<แขนขวา>[/<มือซ้าย>[/<มือขวา>]]   ใช้ - ถ้าไม่ขยับ   wait=วินาที = รอ
-  ท่ามือ: rock paper scissors point like windup victory nonono relax
+  ท่ามือ: rock paper scissors point like windup victory nonono relax · สนุก: rockon count ripple beckon two three
   แขนกับมือในขั้นเดียวกันขยับพร้อมกัน — ให้แขนถึงก่อนแล้วค่อยกำ: แยกขั้น act1/- แล้ว -/-/rock
   เช่น  arm program pick2 act1/act1 act2/- act3/act2 -/act3 wait=1.0 rest/rest
         arm program grab act1/- -/-/rock act2/-/paper
@@ -520,7 +520,7 @@ left = แขน 1 (ซ้ายเมื่อมองจากตัวหุ
  สอนท่า / สร้างโปรแกรม (หน้าต่างไหนก็ได้) — เก็บใน programs.yaml บน PC (คนละไฟล์กับบน Pi)
    arm teach <left|right> <ท่า>       บันทึกท่าปัจจุบันของแขนนั้น
    arm program <ชื่อ> <ขั้น...>        แต่ละขั้น <แขนซ้าย>/<แขนขวา>[/<มือซ้าย>[/<มือขวา>]] - = ไม่ขยับ, wait=วินาที
-                                      ท่ามือ: rock paper scissors point like windup victory nonono relax
+                                      ท่ามือ: rock paper scissors point like windup victory nonono relax · สนุก: rockon count ripple beckon two three
    arm show <ชื่อ> · arm list · arm delete <left|right> <ท่า> · arm delete-program <ชื่อ>
 
  เล่น

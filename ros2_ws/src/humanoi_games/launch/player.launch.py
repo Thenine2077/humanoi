@@ -15,12 +15,21 @@ from launch_ros.substitutions import FindPackageShare
 
 
 def hand_nodes(context):
-    from humanoi_games.amazinghand_node import hand_boards
+    from humanoi_games.amazinghand_node import hand_boards, node_name
     dry_run = LaunchConfiguration("hand").perform(context) != "true"
-    return [Node(package="humanoi_games", executable="amazinghand_node", output="screen",
-                 name="amazinghand" if arm == "left" else f"amazinghand_{arm}",
-                 parameters=[{"arm": arm, "dry_run": dry_run}])
-            for arm in (sorted(hand_boards()) or ["left"])]
+    boards = hand_boards()
+    groups = {}  # board serial -> arms on it (both hands on one board = one process, it owns the port)
+    for arm in sorted(boards) or ["left"]:
+        groups.setdefault(boards[arm]["board"] if arm in boards else arm, []).append(arm)
+    out = []
+    for arms in groups.values():
+        if len(arms) == 1:
+            out.append(Node(package="humanoi_games", executable="amazinghand_node", output="screen",
+                            name=node_name(arms[0]), parameters=[{"arm": arms[0], "dry_run": dry_run}]))
+        else:
+            out.append(Node(package="humanoi_games", executable="amazinghand_node", output="screen",
+                            arguments=["--arms", ",".join(arms)], parameters=[{"dry_run": dry_run}]))
+    return out
 
 
 def generate_launch_description():

@@ -24,7 +24,8 @@ import sys
 
 from ar_program import programs
 from humanoi_games import hand_poses
-from humanoi_games.amazinghand_node import FINGERS_TH, SPEED as PLAY_SPEED, Hand, calib_file, load_calib, resolve_hand
+from humanoi_games.amazinghand_node import (FINGERS_TH, SPEED as PLAY_SPEED, Hand, arm_baud, calib_file, load_calib,
+                                            resolve_hand, shared_board)
 
 HELP = ("1-4 เลือกนิ้ว (0 = ทุกนิ้ว) · +/- กำ/แบ · l/r เอียง (ใส่ตัวเลขได้ เช่น +10) · free ปล่อยให้ดัดด้วยมือ · "
         "hold ล็อก · load/save/del <ชื่อ> · list · q ออก")
@@ -73,7 +74,9 @@ def main():
         spec, side = resolve_hand(args.arm)  # บอร์ดของแขนนั้น + ชุดมือ — ท่าที่สอนแยกเก็บตามชุดมือ
     except Exception as exc:
         sys.exit(f"✗ {exc}")
-    hand = Hand(spec, 1_000_000, list(range(1, 9)), 4.8, 7.4)
+    cfg_baud = arm_baud(args.arm)  # board shared by both hands = this hand's own baud only
+    hand = Hand(spec, cfg_baud or 1_000_000, list(range(1, 9)), 4.8, 7.4,
+                fixed_baud=cfg_baud is not None and shared_board(args.arm))
     try:
         port = hand.connect()  # เช็กไฟ + ครบ 8 ตัว + อ่านขีดจำกัด แล้วถือท่าปัจจุบัน
     except Exception as exc:

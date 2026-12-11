@@ -20,7 +20,7 @@ import os
 import sys
 
 from humanoi_games import hand_poses
-from humanoi_games.amazinghand_node import Hand, calib_file, load_calib, resolve_hand
+from humanoi_games.amazinghand_node import Hand, arm_baud, calib_file, load_calib, resolve_hand, shared_board
 
 NAMES_TH = {"index": "index finger", "middle": "middle finger", "ring": "ring finger", "thumb": "thumb"}
 VIEW_TH = {"o": "fully open", "c": "fully closed"}
@@ -120,7 +120,9 @@ def main():
     calib = copy(loaded or hand_poses.demo_calib())
     saved = copy(calib)
     print(f"File: {args.file} ({'saved values' if loaded else 'none yet — starting from the demo values'})")
-    hand = Hand(spec, args.baud, list(range(1, 9)), 4.8, 7.4)
+    cfg_baud = arm_baud(args.arm) if args.port == "auto" else None  # board shared by both hands = this hand's own baud only
+    hand = Hand(spec, cfg_baud or args.baud, list(range(1, 9)), 4.8, 7.4,
+                fixed_baud=cfg_baud is not None and shared_board(args.arm))
     try:
         port = hand.connect()  # checks power + all 8 servos present before enabling torque
     except Exception as exc:

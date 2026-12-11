@@ -9,6 +9,8 @@
 # Add a line here whenever a new command starts saving a file on the robot.
 ros2_ws/src/ar_program/config/programs.yaml
 ros2_ws/src/ar_dual/config/zero_trims.yaml
+ros2_ws/src/ar_dual/config/calibrate_skip.yaml
+ros2_ws/src/ar_dual/config/raw_programs.yaml
 ros2_ws/src/humanoi_games/config/hand_boards.yaml
 ros2_ws/src/humanoi_games/config/hand_side
 ros2_ws/src/humanoi_games/config/middle_pos.json

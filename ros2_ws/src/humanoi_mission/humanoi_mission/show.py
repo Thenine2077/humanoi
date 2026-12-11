@@ -76,6 +76,13 @@ def step_text(kind, val):
     return describe(kind, val)
 
 
+
+def show_cfg(cfg, show):
+    """A show may set its own stow: (rest poses the base may drive in) — replaces the file-wide stow for that show only"""
+    if isinstance(show, dict) and show.get("stow"):
+        cfg = dict(cfg, stow=show["stow"])
+    return cfg
+
 def show_log_file(ts):
     return os.path.join(arm_log.log_dir(), f"show-{datetime.fromtimestamp(ts, arm_log.LOCAL_TZ):%Y-%m-%d}.jsonl")
 
@@ -443,6 +450,7 @@ class Show(Mission):
         if not show:
             print(f"✗ ไม่มีโชว์ '{name}' ใน {self.file}")
             return 1
+        cfg = show_cfg(cfg, show)
         time.sleep(2.0)  # discovery + ข้อความแรกของแต่ละหัวข้อ
         print(f"เช็กโชว์ '{name}':")
         return 0 if self.print_checks(self.preflight(name, show, cfg, show_routes.load(self.routes_path))) else 1
@@ -464,6 +472,7 @@ class Show(Mission):
                     return 0
                 cfg = self.load()  # แก้ไฟล์ระหว่างพักได้ — รอบใหม่ใช้ค่าล่าสุด
                 show = (cfg.get("shows") or {}).get(name) or show
+                cfg = show_cfg(cfg, show)
                 routes = show_routes.load(self.routes_path)
                 print("เช็กระบบ:", flush=True)
                 if not self.print_checks(self.preflight(name, show, cfg, routes)):

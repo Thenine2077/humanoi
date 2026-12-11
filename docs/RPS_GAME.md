@@ -82,6 +82,11 @@ The player holds a hand where the mast camera can see it (above the table in fro
   (robot vs player) → PLAY AGAIN? counting down the remaining seconds (also shows when an index finger is seen) → TIME OUT · running score in the top right
   (since the game started) · English text (the container has no Thai font) · drawn only while someone is viewing
   - Recommended: open 2 panels in Foxglove — the HUD full-screen on the player side, and the camera image (`/rps/vision/...`) to check the hand is read correctly
+- **Several hands in view:** the player = the hand **nearest the camera** (distance from the depth camera at the wrist + knuckles;
+  closer than ~55-60 cm depth reads nothing, so the distance is guessed from palm size — shown with `~` on the camera image)
+  - Camera image: player yellow with its distance, hands about as close as the player red, hands farther back grey
+  - Hands farther than `max_distance` (1.5 m) are ignored — people walking past behind (`arm rps max_distance:=2.0`, `0` = off)
+  - Another hand within `rival_gap` (25 cm) of the player's distance = red "ONE PLAYER ONLY" bar on the game screen
 
 **Testing without the camera/hand:**
 

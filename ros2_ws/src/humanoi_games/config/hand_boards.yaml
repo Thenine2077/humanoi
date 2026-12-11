@@ -2,6 +2,10 @@
 # Both hands use the same servo IDs 1-8 and the ttyACM order can swap on every plug-in, so you must say which board belongs to which arm
 #   kit = hand kit mounted on that arm (left = left hand kit, right = right hand kit) -> calibration file + taught poses (programs.yaml)
 #         right hand kit: middle_pos.json + hand_poses · left hand kit: middle_pos_left.json + hand_poses_left
-# List the serial numbers of plugged-in boards: arm hand-scan · without this file = single hand as before (board found automatically, hand kit from arm hand-side)
-left: {board: 5B91044327, kit: left}
-right: {board: 5B91030501, kit: right}
+#   baud = only when BOTH hands are on ONE board (same bus, both IDs 1-8): each hand's servos are set to a different baud and
+#          answer only at their own — arm player then runs one hand controller for both (it owns the port)
+# List the serial numbers of plugged-in boards + which baud answers: arm hand-scan · without this file = single hand as before
+# 17 Nov 2026: one board for both hands (5B91044327 dropped out on the robot). Baud per hand checked with arm hand paper:
+#   if the wrong hand moves, swap the two baud values
+left: {board: 5B91030501, kit: left, baud: 250000}
+right: {board: 5B91030501, kit: right, baud: 1000000}

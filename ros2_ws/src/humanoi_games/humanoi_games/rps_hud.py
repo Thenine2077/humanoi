@@ -9,6 +9,9 @@
                                       result:<ผล>:<หุ่น>:<ผู้เล่น>, pose:, return:, waiting_replay:<วินาที>, idle)
   /rps/result          (sub, String)  ผลสุดท้าย "<หุ่น>:<ผู้เล่น>:<ผล>" — นับคะแนน
   /rps/player_gesture  (sub, String)  ท่าที่กล้องเห็นตอนนี้ (บอกตอนรอชูนิ้วชี้)
+  /rps/hand_count      (sub, Int32)   hands in play (rps_vision: the player + hands about as close as the player, by depth)
+                                      — more than 1 = red bar at the bottom "2 HANDS SEEN - ONE PLAYER ONLY"
+                                      (ค้างไว้ HANDS_HOLD วินาทีหลังเห็นครั้งล่าสุด กันแถบกะพริบ)
   /rps/hud/image/compressed (pub, CompressedImage)  ภาพจอ — วาดเฉพาะตอนมีคนดู
 
 นับถอยหลัง 3-2-1 ตามจังหวะแขนจริง: rps_game ส่งเวลาจังหวะทั้งหมดตอนแขนเริ่มเป่า (pump:) แล้วจอนับเอง
@@ -22,7 +25,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import String
+from std_msgs.msg import Int32, String
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -42,6 +45,7 @@ RESULT = {  # ผล (มุมผู้เล่น) -> (ข้อความ�
     "draw": ("DRAW!", YELLOW),
     "no_player": ("NO HAND SEEN", GREY),
 }
+HANDS_HOLD = 1.0  # s the "more than one hand" banner stays after the last frame that saw several hands
 
 
 class Hud:
@@ -59,6 +63,7 @@ class Hud:
         self.score = {"player_win": 0, "robot_win": 0, "draw": 0}
         self.seen, self.seen_t = None, 0.0
         self.after_replay = False
+        self.hands, self.many_t = 0, -1e9  # hands in view now · last time more than one was seen
 
     def on_state(self, text, now):
         kind, _, rest = text.partition(":")
@@ -99,6 +104,18 @@ class Hud:
 
     def on_seen(self, gesture, now):
         self.seen, self.seen_t = gesture, now
+
+    def on_hands(self, count, now):
+        self.hands = count
+        if count > 1:
+            self.many_t = now
+
+    def warning(self, now):
+        """text of the bottom warning banner, or None — more than one hand in view (shown for HANDS_HOLD after it goes)"""
+        if now - self.many_t <= HANDS_HOLD:
+            n = max(self.hands, 2)
+            return f"{n} HANDS SEEN - ONE PLAYER ONLY, PLEASE"
+        return None
 
     def view(self, now):
         """-> (หัวเรื่องเล็ก, ข้อความใหญ่, สี, คำอธิบาย, แถบเวลา 0..1 หรือ None)"""
@@ -143,8 +160,9 @@ class Hud:
         title, big, color, sub, bar = self.view(now)
         score = (f"YOU {self.score['player_win']}   ROBOT {self.score['robot_win']}   "
                  f"DRAW {self.score['draw']}")
+        warn = self.warning(now)
         if Image is None:
-            return _frame_cv(title, big, color, sub, bar, score)
+            return _frame_cv(title, big, color, sub, bar, score, warn)
         img = Image.new("RGB", (W, H), BG)
         d = ImageDraw.Draw(img)
         d.rectangle([0, 0, W, 70], fill=(30, 33, 45))
@@ -153,6 +171,8 @@ class Hud:
         if title:
             d.text((W // 2, 140), title, font=_font(40), fill=GREY, anchor="mm")
         size = 260 if len(big) <= 3 else (150 if len(big) <= 9 else 96)
+        while size > 40 and d.textlength(big, font=_font(size)) > W - 80:  # long text: shrink until it fits the screen
+            size -= 8
         d.text((W // 2, 360), big, font=_font(size), fill=color, anchor="mm")
         if sub:
             d.text((W // 2, 560), sub, font=_font(44), fill=WHITE, anchor="mm")
@@ -160,6 +180,9 @@ class Hud:
             x0, x1, y = 140, W - 140, 640
             d.rounded_rectangle([x0, y, x1, y + 22], radius=11, fill=DIM)
             d.rounded_rectangle([x0, y, x0 + max(22, int((x1 - x0) * bar)), y + 22], radius=11, fill=color)
+        if warn:  # over the bottom of the screen, on top of the time bar
+            d.rectangle([0, H - 96, W, H], fill=RED)
+            d.text((W // 2, H - 48), warn, font=_font(44), fill=WHITE, anchor="mm")
         return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
 
@@ -175,7 +198,7 @@ def _font(size):
     return _FONTS[size]
 
 
-def _frame_cv(title, big, color, sub, bar, score):
+def _frame_cv(title, big, color, sub, bar, score, warn=None):
     """สำรองตอนไม่มี Pillow — ฟอนต์ของ OpenCV (ไม่มีขอบตัวหนังสือ: ขอบทำให้ตัวอักษรเพี้ยน)"""
     img = np.full((H, W, 3), BG[::-1], np.uint8)
     bgr = color[::-1]
@@ -193,6 +216,10 @@ def _frame_cv(title, big, color, sub, bar, score):
     if bar is not None:
         cv2.rectangle(img, (140, 640), (W - 140, 662), DIM[::-1], -1)
         cv2.rectangle(img, (140, 640), (140 + max(22, int((W - 280) * bar)), 662), bgr, -1)
+    if warn:
+        cv2.rectangle(img, (0, H - 96), (W, H), RED[::-1], -1)
+        (w, h), _ = cv2.getTextSize(warn, cv2.FONT_HERSHEY_DUPLEX, 1.3, 2)
+        cv2.putText(img, warn, ((W - w) // 2, H - 48 + h // 2), cv2.FONT_HERSHEY_DUPLEX, 1.3, WHITE[::-1], 2, cv2.LINE_AA)
     return img
 
 
@@ -205,6 +232,7 @@ class HudNode(Node):
         self.create_subscription(String, "/rps/result", lambda m: self.hud.on_result(m.data), 10)
         self.create_subscription(String, "/rps/player_gesture",
                                  lambda m: self.hud.on_seen(m.data.strip(), time.monotonic()), 20)
+        self.create_subscription(Int32, "/rps/hand_count", lambda m: self.hud.on_hands(m.data, time.monotonic()), 20)
         self.pub = self.create_publisher(CompressedImage, "/rps/hud/image/compressed", 2)
         self.create_timer(1.0 / float(self.get_parameter("rate").value), self._tick)
         self.get_logger().info("rps_hud พร้อม — Foxglove: Image panel → /rps/hud/image/compressed"

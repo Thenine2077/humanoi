@@ -108,6 +108,19 @@ Turn a wheel by hand and that wheel's encoder count must change · the last 4 nu
 7. Put it on the floor and do another short check (with weight on the wheels the speed changes): drive straight 2–3 m and watch `/wheel_states`
    or `ros2 run humanoi_base wheel_tune tune --seconds 4` in an open area
 
+### Base too heavy to lift all 4 wheels — one side at a time
+
+Tilt the base onto one side so the other side's 2 wheels are off the floor. Only the named wheels spin; the wheels on the floor
+stay stopped (both relays off = motor braked). The lidar tilts too, so use `arm base noguard`.
+
+1. Right side down, left side up: `arm wheel-check left` (optional) → `arm wheel-tune left` → tune FL / RL until ✓, Ctrl+C
+   - The summary ends with the command for the other side, carrying this side's speed, e.g. `arm wheel-tune right 59.0`
+2. Tilt the other way: run that command → tune FR / RR to the same rpm → all 4 wheels match
+- Also: `back` / `both` with a side (`arm wheel-tune both left`, then `both right <rpm>`), `front` / `rear`, or single wheels
+  (`arm wheel-tune FL 60` — one wheel needs a target rpm to compare with)
+- `arm wheel-check left` keeps the other side's `encoder_map` values from relay_bridge, so each side saves on its own. If encoder
+  wires were swapped between sides, the first side's result clashes with the saved values: it's kept and saved once the other side is checked
+
 ## Values to know before using odometry (`/wheel_odom`)
 
 - `counts_per_rev` = counts per **wheel revolution** — 1440 if the encoder turns once per wheel turn (direct on the shaft)

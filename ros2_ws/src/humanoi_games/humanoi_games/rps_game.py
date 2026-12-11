@@ -5,8 +5,9 @@
 → จังหวะ "ฉุบ" มือออกท่าที่สุ่มไว้ → ดูท่าผู้เล่นจากกล้อง → แขนไปท่าโชว์ (ถ้าสอนไว้) แล้วมือค่อยทำท่า:
 ผู้เล่นชนะ = แขนไป victory_pose + ชูนิ้วโป้ง (ไลค์), ผู้เล่นแพ้ = แขนไป lose_pose + ส่ายนิ้ว (nonono),
 เสมอ = เป่าใหม่ (ไม่เกิน max_draws ครั้ง), ไม่เห็นมือ = ส่ายนิ้ว
-โชว์เสร็จแขนกลับท่าตั้งผ่านท่า return_moves (move_readyP1 → move_readyP2 → rps_ready) — ไม่ไปตรงๆ เพราะข้อ 1
-รับน้ำหนักการเหวี่ยงแขนทั้งแขนตรงๆ ไม่ไหว (ตอนเริ่มเกม ถ้าแขนอยู่ไกลจากท่าตั้งก็เดินทางนี้ก่อนเหมือนกัน)
+โชว์เสร็จแขนกลับ rps_ready ตรงๆ (after_react:=direct ค่าเริ่ม — ท่าโชว์อยู่ใกล้ท่าตั้ง ข้อ 1 ห่างกันไม่กี่องศา)
+after_react:=return_moves = กลับผ่าน return_moves (move_readyP1 → move_readyP2 → rps_ready) แบบเดิม
+ตอนเริ่มเกม ถ้าแขนอยู่ไกลจากท่าตั้ง ยังเดินผ่าน return_moves ก่อนเสมอ — ข้อ 1 รับการเหวี่ยงแขนทั้งแขนตรงๆ ไม่ไหว
 จบเกมแล้วผู้เล่นชูนิ้วชี้ค้างไว้ (replay_hold วินาที) = เล่นตาใหม่ วนไปเรื่อยๆ
 (รอนิ้วชี้ได้ replay_timeout วินาทีหลังจบเกม)
 
@@ -80,6 +81,7 @@ PARAMS = {
     "show_fast_max_deg": 45.0,    # ท่าที่ห่างกว่านี้ (เช่นจากท่าตั้ง) ใช้ move_speed/move_accel นุ่มๆ แทน
     "return_moves": "move_readyP1 move_readyP2",  # ท่าที่เดินผ่านก่อนเข้าท่าตั้ง (คั่นเว้นวรรค) — ข้อ 1 ไม่ต้องรับการเหวี่ยงตรงๆ
     "near_deg": 5.0,              # ห่างท่าตั้งไม่เกินกี่องศา (ทุกข้อ) ถึงไปตรงๆ ได้โดยไม่ต้องเดินผ่าน return_moves
+    "after_react": "direct",      # หลังท่าโชว์ (victory_pose / lose_pose): direct = ตรงไป rps_ready เลย · return_moves = ผ่าน return_moves ก่อน
     "pump_joint": 1,              # ข้อที่ขยับขึ้นลง
     "pump_deg": 5.0,              # ยกกี่องศา (8° = 11.6 วินาที, 5° = 8.6, 4° = 7.7, 3° = 6.7 — มือยกราว 0.6 ซม./องศา)
     "auto_up": True,              # true = เลือกทิศข้อ 1 ให้มือ "ขึ้น" เอง (คำนวณจาก TF ที่ท่าตั้ง) ·
@@ -414,16 +416,18 @@ class RpsGame(Node):
         self._hand(gesture)
         self._sleep(float(p["react_hold"]))
         self._hand(p["end_gesture"])
-        self._go_ready(data, ready, p)
+        # after_react: direct = straight back to the ready pose (the show poses sit next to it) · return_moves = via those poses
+        self._go_ready(data, ready, p, direct=str(p["after_react"]) == "direct")
 
     def _return_poses(self, data, p):
         """[(ชื่อท่า, มุม)] ของ return_moves — ต้องสอนครบทุกท่า"""
         return [(name, self._pose(data, name, required=True)) for name in str(p["return_moves"]).split()]
 
-    def _go_ready(self, data, ready, p):
-        """ไปท่าตั้ง — อยู่ไกลกว่า near_deg ให้เดินผ่าน return_moves ก่อน (เส้นทางที่สอนไว้) แล้วค่อยเข้าท่าตั้ง"""
+    def _go_ready(self, data, ready, p, direct=False):
+        """ไปท่าตั้ง — อยู่ไกลกว่า near_deg ให้เดินผ่าน return_moves ก่อน (เส้นทางที่สอนไว้) แล้วค่อยเข้าท่าตั้ง
+        direct=True = ตรงไปท่าตั้งเลย (หลังท่าโชว์ ซึ่งอยู่ใกล้ท่าตั้ง)"""
         start = [self.current[n] for n in self.joints]
-        if math.degrees(max(abs(a - b) for a, b in zip(ready, start))) > float(p["near_deg"]):
+        if not direct and math.degrees(max(abs(a - b) for a, b in zip(ready, start))) > float(p["near_deg"]):
             steps = self._return_poses(data, p)
             self.get_logger().info("กลับท่าตั้ง: " + " → ".join([n for n, _ in steps] + [p["ready_pose"]]))
             for name, target in steps:

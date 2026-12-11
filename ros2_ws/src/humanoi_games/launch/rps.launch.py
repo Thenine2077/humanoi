@@ -36,6 +36,8 @@ ARGS = {
     "replay_timeout": ("60.0", "after the game, how many seconds to wait for a raised index finger (= play again) — 0 = wait forever"),
     "replay_gesture": ("point", "player gesture that starts the next round: point (index finger) | paper (open hand) | ..."),
     "replay_hold": ("0.8", "how long that gesture must be held (s)"),
+    "max_distance": ("1.5", "hands farther than this from the camera (m, depth) are ignored — people walking past behind · 0 = off"),
+    "rival_gap": ("0.25", "another hand within this (m) of the player's distance = 'one player only' warning on the game screen"),
 }
 
 
@@ -64,7 +66,9 @@ def generate_launch_description():
                 "side": cfg["hand_side"],
                 "dry_run": PythonExpression(["'", cfg["hand"], "' != 'true'"]),
             }], condition=IfCondition(cfg["hand_node"])),
-            Node(package="humanoi_games", executable="rps_vision", output="screen", condition=IfCondition(use_camera)),
+            Node(package="humanoi_games", executable="rps_vision", output="screen", condition=IfCondition(use_camera),
+                 parameters=[{name: PythonExpression(["float(", cfg[name], ")"])  # float() so max_distance:=2 isn't an int
+                              for name in ("max_distance", "rival_gap")}]),
             Node(package="humanoi_games", executable="rps_hud", output="screen"),  # status screen (Foxglove)
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(camera_launch),

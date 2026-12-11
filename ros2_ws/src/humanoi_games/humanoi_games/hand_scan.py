@@ -20,7 +20,9 @@ def main():
     from rustypot import Scs0009PyController
     from serial.tools import list_ports
     serials = {p.device: p.serial_number for p in list_ports.comports()}
-    owner = {v["board"]: (arm, v["kit"]) for arm, v in hand_boards().items()}  # board serial -> (arm, hand kit)
+    boards = hand_boards()
+    owner = {v["board"]: (arm, v["kit"]) for arm, v in boards.items()}  # board serial -> (arm, hand kit)
+    by_baud = {(v["board"], v["baud"]): arm for arm, v in boards.items() if v["baud"]}  # both hands on one board
     ports = find_ports()
     if not ports:
         print("✗ no hand board found (Waveshare CH343 1a86:55d3) — plug in the hand board's USB")
@@ -28,10 +30,13 @@ def main():
     ok_any = False
     for port in ports:
         byid = [os.path.basename(p) for p in glob.glob("/dev/serial/by-id/*") if os.path.realpath(p) == port]
-        arm, kit = owner.get(serials.get(port), (None, None))
+        serial = serials.get(port)
+        arm, kit = owner.get(serial, (None, None))
+        shared = [a for (b, _), a in by_baud.items() if b == serial]
         th = {"left": "left", "right": "right"}
-        print(f"Board {port}  serial {serials.get(port, '?')}  {byid[0] if byid else ''}  "
-              + (f"= {th[arm]} arm hand ({th[kit]} hand kit)" if arm else "(not in hand_boards.yaml)"))
+        print(f"Board {port}  serial {serial or '?'}  {byid[0] if byid else ''}  "
+              + ("= both hands, told apart by baud" if len(shared) > 1 else
+                 f"= {th[arm]} arm hand ({th[kit]} hand kit)" if arm else "(not in hand_boards.yaml)"))
         try:
             c = Scs0009PyController(serial_port=port, baudrate=BAUDS[0], timeout=0.02)
         except Exception as exc:
@@ -50,7 +55,9 @@ def main():
                 found.append(f"ID{sid} {volts:.1f}V{flag}")
             if found:
                 found_any = ok_any = True
-                print(f"  ✓ {baud} baud: {len(found)} servos — " + ", ".join(found))
+                who = by_baud.get((serial, baud))
+                print(f"  ✓ {baud} baud: {len(found)} servos — " + ", ".join(found)
+                      + (f"   ← {who} arm hand" if who and len(shared) > 1 else ""))
         if not found_any:
             print("  ✗ no servo answers — hand power off / servo cable not connected (D V G pins) / jumper not on B (USB)")
         del c

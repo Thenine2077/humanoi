@@ -6,6 +6,8 @@ This node alone owns the hand port (only one program at a time can open the port
   ros2 run humanoi_games amazinghand_node                                  # left arm hand
   ros2 run humanoi_games amazinghand_node --ros-args -p arm:=right -r __node:=amazinghand_right   # right arm hand
   ros2 run humanoi_games amazinghand_node --ros-args -p dry_run:=true      # no hand connected, only logs which gesture it would make
+  ros2 run humanoi_games amazinghand_node --arms left,right                 # both hands on ONE board (hand_boards.yaml: same board,
+                                                                            # a different baud per arm) — one process owns the port
   ros2 topic pub --once /hand/gesture std_msgs/msg/String "{data: paper}"
 
 Each arm's hand board is bound by board serial number in config/hand_boards.yaml (both hands use the same servo IDs 1-8
@@ -122,9 +124,10 @@ def describe(calib):
 
 
 def hand_boards():
-    """Hand board of each arm {arm: {board: board serial, kit: hand kit}} from config/hand_boards.yaml — {} if there's no file
+    """Hand board of each arm {arm: {board: board serial, kit: hand kit, baud: int|None}} from config/hand_boards.yaml — {} if no file
 
     Two hands = boards must be bound to arms by board serial (the ttyACM order can swap on every plug-in)
+    Both hands on ONE board (same bus, both IDs 1-8): give each arm its own baud — the hands are told apart by baud
     """
     try:
         import yaml
@@ -136,8 +139,29 @@ def hand_boards():
     for arm, v in data.items():
         if arm not in ("left", "right") or not isinstance(v, dict) or v.get("kit") not in ("left", "right"):
             raise ValueError(f"hand_boards.yaml: '{arm}' must be left/right and have board + kit (left/right)")
-        out[arm] = {"board": str(v["board"]), "kit": v["kit"]}
+        out[arm] = {"board": str(v["board"]), "kit": v["kit"], "baud": int(v["baud"]) if v.get("baud") else None}
+    shared = {}
+    for arm, v in out.items():
+        shared.setdefault(v["board"], []).append(arm)
+    for board, arms in shared.items():
+        if len(arms) > 1:
+            bauds = [out[a]["baud"] for a in arms]
+            if None in bauds or len(set(bauds)) != len(bauds):
+                raise ValueError(f"hand_boards.yaml: {' and '.join(arms)} share board {board} — each needs its own baud "
+                                 "(e.g. left 250000, right 1000000), both hands use servo IDs 1-8")
     return out
+
+
+def shared_board(arm):
+    """True when this arm's hand shares its board with the other hand (then its baud is fixed, never searched)"""
+    boards = hand_boards()
+    return arm in boards and sum(v["board"] == boards[arm]["board"] for v in boards.values()) > 1
+
+
+def arm_baud(arm):
+    """Baud set for this arm's hand in hand_boards.yaml — None = not set (search)"""
+    boards = hand_boards()
+    return boards[arm]["baud"] if arm in boards else None
 
 
 def arm_hand(arm):
@@ -188,11 +212,65 @@ def scalar(value):
     return value[0] if isinstance(value, list) else value  # rustypot read_* returns a one-item list
 
 
-class Hand:
-    """Wraps rustypot: open port → check power → hold the current pose → enable torque (fingers don't jerk)"""
+class _Bus:
+    """One opened serial port (rustypot controller) — shared by every hand on that board, one transaction at a time"""
 
-    def __init__(self, port, baud, ids, min_volts, max_volts):
+    def __init__(self, port, baud):
+        from rustypot import Scs0009PyController
+        self.c = Scs0009PyController(serial_port=port, baudrate=baud, timeout=0.05)
+        self.baud = baud
+        self.lock = threading.RLock()
+        self.users = 0
+
+
+_BUSES = {}
+_BUSES_LOCK = threading.Lock()
+
+
+class BusView:
+    """A hand's view of a shared bus: every call switches the port to this hand's baud first (both hands use IDs 1-8 and
+    only answer at their own baud), under the bus lock so the two hands never talk over each other"""
+
+    def __init__(self, port, baud):
+        self.port, self.baud = port, baud
+        with _BUSES_LOCK:
+            if port not in _BUSES:
+                _BUSES[port] = _Bus(port, baud)
+            self.bus = _BUSES[port]
+            self.bus.users += 1
+
+    def set_baudrate(self, baud):
+        self.baud = baud  # applied before this hand's next call
+
+    def baudrates(self):
+        return self.bus.c.baudrates()
+
+    def release(self):
+        with _BUSES_LOCK:
+            self.bus.users -= 1
+            if self.bus.users <= 0 and _BUSES.get(self.port) is self.bus:
+                del _BUSES[self.port]
+
+    def __getattr__(self, name):
+        fn = getattr(self.bus.c, name)
+
+        def call(*args, **kwargs):
+            with self.bus.lock:
+                if self.bus.baud != self.baud:
+                    self.bus.c.set_baudrate(self.baud)
+                    self.bus.baud = self.baud
+                return fn(*args, **kwargs)
+        return call
+
+
+class Hand:
+    """Wraps rustypot: open port → check power → hold the current pose → enable torque (fingers don't jerk)
+
+    fixed_baud=True: only try the configured baud (a board shared by two hands — searching would find the other hand)"""
+
+    def __init__(self, port, baud, ids, min_volts, max_volts, fixed_baud=False):
         self.port, self.baud, self.ids = port, baud, ids
+        self.fixed_baud = fixed_baud
         self.min_volts, self.max_volts = min_volts, max_volts
         self.c = None
         self.found_baud = None
@@ -201,7 +279,6 @@ class Hand:
         self.limit_warnings = []
 
     def connect(self):
-        from rustypot import Scs0009PyController
         if self.c is None:
             # arm:<arm> = that arm's board per hand_boards.yaml (searched again every time — the port order can change)
             # auto: try every hand board, use the first one where servos answer (only works with a single hand)
@@ -211,20 +288,23 @@ class Hand:
                 ports = find_ports() if self.port == "auto" else [self.port]
             if not ports:
                 raise RuntimeError("no hand board found (Waveshare CH343 1a86:55d3) — plug in the hand's USB")
+            at = f"at {self.baud} baud" if self.fixed_baud else "at any baud"
             for port in ports:
-                self.c = Scs0009PyController(serial_port=port, baudrate=self.baud, timeout=0.05)
+                self.c = BusView(port, self.baud)
                 found = self._find_baud()
                 if found is not None:
                     self.port_used = port
                     break
+                self.c.release()
                 self.c = None  # close this port, try the next one
             if self.c is None:
-                raise RuntimeError(f"no servo answers at any baud ({', '.join(ports)}) — is the hand powered on? Jumper on B "
+                raise RuntimeError(f"no servo answers {at} ({', '.join(ports)}) — is the hand powered on? Jumper on B "
                                    "(USB), servo cable in the D V G pins · check: arm hand-scan")
         else:
             found = self._find_baud()
             if found is None:
-                raise RuntimeError(f"no servo answers at any baud ({self.port_used}) — is the hand powered on? · check: arm hand-scan")
+                at = f"at {self.baud} baud" if self.fixed_baud else "at any baud"
+                raise RuntimeError(f"no servo answers {at} ({self.port_used}) — is the hand powered on? · check: arm hand-scan")
         port = self.port_used
         self.found_baud = found
         bad = []
@@ -275,7 +355,8 @@ class Hand:
 
         The shop set this hand to 250000; it was moved to 1 Mbps, but on 20 Oct it was found back at 250000 — searching avoids that problem
         """
-        order = [self.baud] + [b for b in sorted(self.c.baudrates(), reverse=True) if b != self.baud]
+        order = [self.baud] if self.fixed_baud else \
+            [self.baud] + [b for b in sorted(self.c.baudrates(), reverse=True) if b != self.baud]
         for baud in order:
             self.c.set_baudrate(baud)
             for sid in self.ids:  # any servo answering will do — so a single dead first servo doesn't stop the baud being found
@@ -377,15 +458,19 @@ class Hand:
                 pass
 
 
+def node_name(arm):
+    return "amazinghand" if arm == "left" else f"amazinghand_{arm}"
+
+
 class AmazingHandNode(Node):
-    def __init__(self):
-        super().__init__("amazinghand")
+    def __init__(self, name="amazinghand", arm=None):
+        super().__init__(name)
         self.declare_parameter("arm", "left")    # arm this hand is on — selects the board (hand_boards.yaml) and the topics
         self.declare_parameter("port", "auto")   # auto = this arm's board per hand_boards.yaml (no file = find it automatically)
-        self.declare_parameter("baud", 1_000_000)
+        self.declare_parameter("baud", 1_000_000)  # hand_boards.yaml baud: (board shared by two hands) wins over this
         self.declare_parameter("ids", [1, 2, 3, 4, 5, 6, 7, 8])
         self.declare_parameter("side", "auto")  # hand kit right/left — auto = per hand_boards.yaml / arm hand-side
-        self.arm = self.get_parameter("arm").value
+        self.arm = arm or self.get_parameter("arm").value
         port, self.side = resolve_hand(self.arm, self.get_parameter("port").value, self.get_parameter("side").value)
         # fully open / fully closed / tilt per finger from hand_calibrate (no file = same poses as Pollen's demo)
         self.declare_parameter("calib_file", calib_file(self.side))
@@ -405,8 +490,10 @@ class AmazingHandNode(Node):
             self.get_logger().info(f"hand calibration from {path}: {describe(self.calib)}")
         self.speed = float(gp("speed").value)
         self.dry_run = bool(gp("dry_run").value)
-        self.hand = Hand(port, int(gp("baud").value), list(gp("ids").value),
-                         float(gp("min_volts").value), float(gp("max_volts").value))
+        cfg_baud = arm_baud(self.arm) if gp("port").value == "auto" else None
+        self.hand = Hand(port, cfg_baud or int(gp("baud").value), list(gp("ids").value),
+                         float(gp("min_volts").value), float(gp("max_volts").value),
+                         fixed_baud=cfg_baud is not None and shared_board(self.arm))
         self.ready = False
         self.cmds = queue.Queue()
         prefix = topic_prefix(self.arm)
@@ -554,15 +641,24 @@ class AmazingHandNode(Node):
 
 
 def main():
+    """--arms left,right = both hands in this one process (they share one board/port — only one program can open it)"""
+    import sys
+    from rclpy.executors import MultiThreadedExecutor
     rclpy.init()
-    node = AmazingHandNode()
+    args = rclpy.utilities.remove_ros_args(sys.argv)[1:]
+    arms = args[args.index("--arms") + 1].split(",") if "--arms" in args else []
+    nodes = [AmazingHandNode(node_name(a), arm=a) for a in arms] if arms else [AmazingHandNode()]
+    ex = MultiThreadedExecutor()
+    for n in nodes:
+        ex.add_node(n)
     try:
-        rclpy.spin(node)
+        ex.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.shutdown()  # fingers go limp by themselves (this hand's rest pose is closed)
-        node.destroy_node()
+        for n in nodes:
+            n.shutdown()  # fingers go limp by themselves (this hand's rest pose is closed)
+            n.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 

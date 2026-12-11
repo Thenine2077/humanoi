@@ -21,16 +21,30 @@ GESTURES = {
     "scissors": {"index": ("O", 25), "middle": ("O", -25), "ring": ("C", 0), "thumb": ("C", 0)},  # V = Victory()
     "like": {"index": ("C", 0), "middle": ("C", 0), "ring": ("C", 0), "thumb": ("O", 0)},       # thumbs up
     "point": {"index": ("O", 0), "middle": ("C", 0), "ring": ("C", 0), "thumb": ("C", 0)},      # pointing
+    "rockon": {"index": ("O", 15), "middle": ("C", 0), "ring": ("O", -15), "thumb": ("C", 0)},  # horns (ring = outer finger)
+    "two": {"index": ("O", 0), "middle": ("O", 0), "ring": ("C", 0), "thumb": ("C", 0)},        # 2 fingers, straight (counting)
+    "three": {"index": ("O", 0), "middle": ("O", 0), "ring": ("O", 0), "thumb": ("C", 0)},      # 3 fingers (counting)
     # sub-poses of the animated gestures
     "snip": {"index": ("O", -15), "middle": ("O", 15), "ring": ("C", 0), "thumb": ("C", 0)},    # V closing (Scissors())
     "wag_a": {"index": ("O", 35), "middle": ("C", 0), "ring": ("C", 0), "thumb": ("C", 0)},     # finger wag (Nonono())
     "wag_b": {"index": ("O", -35), "middle": ("C", 0), "ring": ("C", 0), "thumb": ("C", 0)},
+    # finger wave (ripple): open hand with one finger half bent
+    **{f"dip_{d}": {f: ("L" if f == d else "O", 0) for f in FINGERS} for d in FINGERS},
 }
 
 # animated gesture = [(gesture, seconds to wait before the next one)], holds the last one
+# a step of 0.2 s is shorter than a full bend (~0.3 s at SPEED 7) — the finger turns back part way, which is what makes it look alive
+# times here + the final pose settling must fit in ar_program programs.HAND_GESTURES (Humanoi-ar4-arm repo) — edit both together
 ANIMATIONS = {
     "victory": [("scissors", 0.35)] + [("snip", 0.2), ("scissors", 0.2)] * 3,  # 2 fingers up, then snipping like scissors
     "nonono": [("point", 0.3)] + [("wag_a", 0.2), ("wag_b", 0.2)] * 3 + [("point", 0.0)],  # finger wag "no, no"
+    # count 1-2-3-4 from a fist (the hand has 4 fingers: thumb last)
+    "count": [("rock", 0.35), ("point", 0.45), ("two", 0.45), ("three", 0.45), ("paper", 0.0)],
+    # finger wave: open hand, each finger dips in turn index → thumb and back
+    "ripple": [("paper", 0.25)] + [(f"dip_{f}", 0.2) for f in ("index", "middle", "ring", "thumb", "ring", "middle", "index")]
+              + [("paper", 0.0)],
+    # "come here": index up, then curls in and out 3 times
+    "beckon": [("point", 0.35)] + [("rock", 0.3), ("point", 0.3)] * 3,
 }
 
 

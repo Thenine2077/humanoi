@@ -134,6 +134,11 @@ show() { if is_running "$1"; then echo "  ✓ $2"; else echo "  ✗ $2"; fi; }
 SITE_LIST="$HOME/Humanoi/scripts/site_data.txt"
 site_files() { grep -vE '^[[:space:]]*(#|$)' "$SITE_LIST" | tr -d '\r'; }
 
+# cal_skip_get <arm> — joints arm calibrate skips on that arm, as digits (e.g. "15"), from ar_dual/config/calibrate_skip.yaml
+cal_skip_get() {
+  sed -nE "s/^$1: *\[([0-9, ]*)\].*/\1/p" "$HOME/Humanoi/ros2_ws/src/ar_dual/config/calibrate_skip.yaml" 2>/dev/null | tr -cd '1-6'
+}
+
 # check_items <item...> — programs exist and every pose is inside the limits (rps = the game) · ✓/✗ per item, exit 1 if any fails
 check_items() {
   docker exec -i "$C" /entrypoint.sh python3 - "$@" <<'PY'  # -i: the script comes on stdin
@@ -173,9 +178,28 @@ rps_result() {  # read "<robot>:<player>:<result>" from /rps/result and print it
 
 # ---------- arm help ----------
 # Lines "## <topic> <other names...> | <heading>" = topic header · "   arm ..." = command · "   ! ..." = warning
-HELP_TOPICS="setup arm teach play log hand tray base lidar mission show rps"
+HELP_TOPICS="quick setup arm teach play log hand tray base lidar mission show rps"
 help_text() {
   cat <<'EOF'
+## quick ใช้บ่อย event งาน | Everyday commands at the event (arm help play / rps / base for the full lists)
+   arm run greeting                  Left arm greeting + lots of finger moves (ripple, count, beckon, rockon, victory, like)
+                                     greeting_simple = the older, shorter version
+   arm loop greeting forever         Over and over until Ctrl+C / arm stop / SWD · arm loop greeting 10 wait=3 = 10 rounds, 3 s apart
+   arm raw right right_dance [N]  --joints 2346   Right arm only, no hand, no calibrate (J1/J5 broken) — ~41 s per round
+                                     N rounds back to back · Ctrl+C = stop, the arm goes back to where it started
+                                     right_h = h1 h2 h3 h4 · same --joints 2346 (the poses use J4/J6 too)
+   ! raw right: the board counts from where the arm was at power-on — power on/off only with the arm at its rest (supported)
+   !   before Enter, "start position (board numbers)" should match pose 'rest' (numbers: arm raw right list); otherwise cancel
+   arm raw right teach --joints 2346   Re-teach after the poses drifted: power on at rest → save rest → jog (2+ 3- 4 +10 6=15)
+                                     → save start / shake1 / shake2 / h1..h4 (same names = right_dance, right_h use them) → q
+   arm raw right limit 3 -60 110     "outside its range" but the joint can really go further (uncalibrated) = widen J3
+                                     arm raw right limit = show all · limit 3 reset = vendor range · also inside teach: limit 3 -60 110
+   arm teach left greet_stow_L       Needed once before greet_wave / show greet_turn (left arm alongside the body, hand closed)
+   arm rps camera                    Rock-paper-scissors (keeps running) — player = nearest hand · then arm yolo in another
+                                     window = YOLO beside the game (start the game first: it owns the camera)
+   arm base + arm lidar              Wheel base with the lidar guard (two windows) · arm base noguard = wheels-up tuning only
+   arm wheel-speed FL                Front-left wheel rpm + robot speed while driving straight with the remote (needs arm base)
+
 ## setup ตั้งค่า | Arm board setup (first time / after a board swap — port found by board name, any USB port)
    arm ports                         List all Teensy boards: port, arm name, reversed joints
    arm identify                      Name boards: J6 wiggles ±10° per board — answer l / r for the arm that moves
@@ -183,6 +207,8 @@ help_text() {
    arm name <port> <left|right>      Set a board's arm name directly (if you already know the port)
    arm dir <left|right> <J1..J6>     Set which joints' motors are reversed, e.g. arm dir right 000010
    arm jog <left|right> <joint> [deg]  Jog ±5°, no calibrate — check direction after a motor swap (1st move = to switch)
+   arm speed-test <left|right> <joint> [deg] [5,10,15] [accel=20]   Raise one joint's speed step by step, ± moves,
+                                     you say if it followed → fastest usable °/s (J1: + motor rpm) · nothing saved
    arm zero <left|right>             Write zero trims (ar_dual/config/zero_trims.yaml) to the board
    arm trim                          Show the joint zero trims of both arms
    arm trim <left|right> <joint> [deg]  Manual trim: level the joint (spirit level), then run; [deg] = angle you read
@@ -192,7 +218,10 @@ help_text() {
    arm status                        Show what is running
    arm calibrate <left|right> [joint...]  Step by step, Enter per joint (hand may stay on) · joints given = only those
                                      Needed after arm power off / USB unplug / arm crash / belt slip
+                                     skip 1 5 (or -1 -5) = leave those joints out · noskip = ignore the saved skip list
+   arm calibrate-skip <left|right> <joints|none>   Joints calibrate always skips on that arm (broken motor/switch)
    arm start [left|right]            Start the arm system (keeps running); none given = both arms
+   arm start sim                     Both arms simulated (no board, robot doesn't move) — then arm moveit / arm run to preview
    arm player [speed] [nohand]       Program player + hand controller (keeps running) default 0.19 · nohand = no hand
    arm recal <left|right> [joint...]  One arm slipped: stop its controller -> calibrate -> restart (other arm runs on)
    arm reconnect <left|right>        Restart one arm's controller, no calibrate (one controller dropped out)
@@ -208,7 +237,7 @@ help_text() {
    arm teach <left|right> <pose>     Save that arm's current pose (same name may exist on both arms)
    arm program <name> <steps...>     Each step <L arm>/<R arm>[/<L hand>[/<R hand>]], - = no move, wait=seconds
                                      e.g. arm program pick2 act1/act1 act2/- act3/act2 -/act3
-                                     Hand gestures: rock paper scissors point like windup victory nonono relax
+                                     Hand gestures: rock paper scissors point like windup victory nonono relax · fun: rockon count ripple beckon two three
    arm show <program>                Table: step | left arm | right arm · show name = start the show (arm help show)
    arm list                          List the poses of every arm and all programs
    arm delete <left|right> <pose>    Delete a pose (no program may be using it)
@@ -217,7 +246,15 @@ help_text() {
    ! teach shows the J1 load on every save — arm reaching far from the J1 axis = J1 belt slips easily
 
 ## play เล่น | Playing programs
-   arm run <program>                 Play a program, report the result (each step: arms start and arrive together)
+   arm run <program> [N]             Play a program, report the result (each step: arms start and arrive together)
+                                     N rounds = same as arm loop <program> N
+   arm loop <program|rps> ... <N> [wait=s]   Play over and over, N rounds (forever = until Ctrl+C) — stops at a failure
+   arm raw <left|right> <program> [N]   Raw: only J2/J3 (+ hand) straight on the board, no arm system/MoveIt
+                                     (arm with broken joints) · programs: ar_dual/config/raw_programs.yaml
+                                     --joints 2346 = J4/J6 may move too (right_dance, right_h need it)
+   arm raw <left|right> teach        Raw teach: jog J2/J3 from the keyboard, h paper, save <name> (calibrate first)
+   arm raw <left|right> program <name> <pose> wait=1 <pose> ...   Raw program from saved poses
+   arm raw <left|right> limit [j min max]   Raw: show / widen a joint's allowed range (board numbers) · limit 3 reset
    arm goto <left|right> <pose>      One arm to one pose (to edit: goto -> adjust in MoveIt -> teach the same name)
    arm stop                          Stop the program midway (all arms)
    arm remote [item ...] [noguard]   RC remote (keeps running): SWB down = play the next item · SWD down = stop all
@@ -246,6 +283,8 @@ help_text() {
    ! Hand servo power must not exceed 7.4V — check with arm hand-scan before moving anything
 
 ## tray กล่อง | Picking the tray with the camera
+   arm yolo [classes:=cup,bottle] [conf:=0.5]   Camera + YOLO objects with 3D position · view /yolo/image/compressed
+                                     (Pi: Hailo card · notebook: own GPU, install once: bash scripts/setup_gpu_yolo.sh)
    arm tray [marker_size:=0.12]      Camera + tray locator (marker id 1 on tray floor) · view /tray/image/compressed
    arm tray-teach [left|right]       Teach pick: 4-6 touches, same wrist angle, + real grasp g (start + tray first)
    arm tray-pick [left|right]        Pick via camera (Enter = plan -> y pick · r put back), needs start + player + tray
@@ -253,9 +292,13 @@ help_text() {
 ## base ฐาน ล้อ | Wheel base (Mega: 8 relays + 4 wheel encoders — docs/wiring_encoders.md)
    arm base [noguard]                Start base relay_bridge (keeps running) + lidar guard — needs arm lidar too
                                      noguard = no guard, only for wheels-up tuning/tests
-   arm wheel-check                   One wheel at a time: check encoder wheel/direction, then save (lift wheels first)
+   arm wheel-check [left|right]      One wheel at a time: check encoder wheel/direction, then save (lift wheels first)
    arm wheel-tune [back] [rpm] [3s]  Spin 4 wheels, rpm + which knob to turn (Ctrl+C stops · 3s = auto-stop, on floor)
    arm wheel-tune both [rpm] [3s]    Measure fwd+back, tune fwd per wheel to target (both 3s = measure only, out+back)
+   arm wheel-tune left [rpm]         Only that side spins (base tilted, other side on the floor stays stopped), then
+                                     arm wheel-tune right <same rpm> · also right / front / rear / FL FR RL RR, with back/both
+   arm wheel-speed [FL ...] [150]    Live rpm + robot speed (m/s, km/h) while you drive with the remote — read-only
+                                     wheels to show (default all 4) · wheel Ø in mm (default 150) · Ctrl+C = summary
    arm drive <dir> <dist>            Drive a distance and stop: forward back left right (m) · turn 90 (deg, + = left)
                                      Obstacle = stop and wait · move a stick / SWA off / Ctrl+C = stop at once
    ! Guard: no driving toward objects < 30 cm (RC or ROS) · lidar/Pi down = all blocked until SWA up-down
@@ -301,6 +344,7 @@ help_text() {
    arm rps [camera|random] [nohand]  Game (keeps running) — player's hand from camera / random · started after
                                      arm player it shares the player's hand (programs + game from one RC playlist)
                                      Wind-up size: arm rps camera pump_deg:=4 (default 5°)
+                                     Player = nearest hand (depth); hands > 1.5 m ignored: max_distance:=2.0 (0 = off)
    arm rps play                      Round 1: J1 pumps 3× → throw → show pose → robot lost: thumbs-up, won: finger wag
                                      Next rounds: player holds up an index finger = play again (as often as you like)
                                      Show poses (optional): arm teach left victory_pose / arm teach left lose_pose
@@ -425,6 +469,21 @@ EOF
     ros_tty ros2 run ar_dual ar_ports.py --jog "$port" "$2" "${3:-5}" "${4:-1}"
     ;;
 
+  speed-test)  # one joint back and forth at rising speeds — find the fastest the motor/driver really follow (ar_speedtest.py)
+    arm=$(arm_name "${1:-}")
+    [ -n "$arm" ] && [[ "${2:-}" =~ ^[1-6]$ ]] || { cat <<'EOF'
+Usage: arm speed-test <left|right> <joint 1-6> [deg=10] [speeds=5,10,15,20,25,30] [accel=°/s²]
+  e.g.  arm speed-test right 1 30 5,10,15,20 accel=20   right J1 ±30°, four speeds (a short move at low accel
+        never reaches the top speed — the test says so) · no calibrate needed · speed caps go back to normal at the end
+EOF
+      exit 1; }
+    need_no_system
+    resolve_ports
+    port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
+    need_port "$port" "$arm"
+    ros_tty ros2 run ar_dual ar_speedtest.py "$port" "${@:2}"
+    ;;
+
   zero)  # write the joint zero trims (ar_dual/config/zero_trims.yaml) to the board — firmware AR4_ROS2_seq v3
     arm=$(arm_name "${1:-}")
     [ -n "$arm" ] || { echo "Usage: arm zero <left|right>   write the zero trims from ar_dual/config/zero_trims.yaml to the board"; exit 1; }
@@ -472,9 +531,36 @@ EOF
     fi
     ;;
 
+  calibrate-skip)  # joints arm calibrate skips on each arm (broken motor/driver/switch) — ar_dual/config/calibrate_skip.yaml
+    f="$HOME/Humanoi/ros2_ws/src/ar_dual/config/calibrate_skip.yaml"
+    arm=$(arm_name "${1:-}")
+    if [ -z "$arm" ] || [ $# -lt 2 ]; then
+      for a in left right; do
+        s=$(cal_skip_get "$a")
+        [ -z "$arm" ] || [ "$arm" = "$a" ] || continue
+        echo "  $a arm: $([ -n "$s" ] && printf '%s' "$s" | grep -o . | sed 's/^/J/' | tr '\n' ' ' || echo 'nothing skipped')"
+      done
+      echo "Change: arm calibrate-skip <left|right> <joints, e.g. 1 5 | none>"
+      exit 0
+    fi
+    shift
+    if [ "$1" = none ] || [ "$1" = ไม่มี ]; then
+      js=""
+    else
+      js=$(printf '%s' "$*" | tr -cd '0-9')
+      [[ "$js" =~ ^[1-6]+$ ]] && [ "$js" = "$(printf '%s' "$*" | tr -cd '0-9 ,' | tr -cd '0-9')" ] \
+        || { echo "✗ joint numbers 1-6, e.g. arm calibrate-skip $arm 1 5  (or none)"; exit 1; }
+      js=$(printf '%s' "$js" | grep -o . | sort -u | tr -d '\n')
+    fi
+    val="[$(printf '%s' "$js" | sed 's/./&, /g; s/, $//')]"
+    [ -f "$f" ] || printf '# Joints that arm calibrate / arm recal skip on each arm\nleft: []\nright: []\n' > "$f"
+    if grep -q "^$arm:" "$f"; then sed -i "s/^$arm:.*/$arm: $val/" "$f"; else echo "$arm: $val" >> "$f"; fi
+    echo "✓ $arm arm calibrate skips: $([ -n "$js" ] && printf '%s' "$js" | grep -o . | sed 's/^/J/' | tr '\n' ' ' || echo nothing) ($f)"
+    ;;
+
   calibrate)
     arm=$(arm_name "${1:-}")
-    [ -n "$arm" ] || { echo "Usage: arm calibrate <left|right> [all | joint, e.g. 1 | own order, e.g. 2 6 5 4 3 1]   (one arm at a time)"; exit 1; }
+    [ -n "$arm" ] || { echo "Usage: arm calibrate <left|right> [all | joint, e.g. 1 | own order, e.g. 2 6 5 4 3 1] [skip 1 5 | -5] [noskip]"; exit 1; }
     shift
     th=left; [ "$arm" = right ] && th=right
     if is_running ros2_control_node; then
@@ -489,10 +575,37 @@ EOF
       resolve_ports
       port=$LEFT_TEENSY; [ "$arm" = right ] && port=$RIGHT_TEENSY
     fi
-    order=("$@")
+    # joints to skip: saved per arm (arm calibrate-skip) + "skip 1 5" / "-5" on this run · "noskip" = ignore the saved list once
+    order=(); skip=""; mode=order; use_saved=1
+    for a in "$@"; do
+      case "$a" in
+        skip|ข้าม) mode=skip ;;
+        noskip|ไม่ข้าม) use_saved=0 ;;
+        -[1-6]) skip+="${a#-}" ;;
+        *)
+          if [ "$mode" = skip ]; then
+            [[ "$a" =~ ^[1-6]+$ ]] || { echo "✗ skip: joint numbers 1-6, e.g. arm calibrate $arm skip 1 5"; exit 1; }
+            skip+="$a"
+          else
+            order+=("$a")
+          fi ;;
+      esac
+    done
+    saved=$(cal_skip_get "$arm")
+    [ "$use_saved" = 1 ] && skip+="$saved"
     if [ ${#order[@]} -eq 0 ] || [ "${order[*]}" = all ]; then  # all joints = the order checked so the hand doesn't collide
       default=$LEFT_CAL_ORDER; [ "$arm" = right ] && default=$RIGHT_CAL_ORDER
       read -r -a order <<< "$default"
+    fi
+    if [ -n "$skip" ]; then
+      [ "${order[*]}" = together ] && { echo "✗ 'together' calibrates all 6 joints — list the joints instead, or use noskip"; exit 1; }
+      kept=()
+      for g in "${order[@]}"; do g2=$(printf '%s' "$g" | tr -d "$skip"); [ -n "$g2" ] && kept+=("$g2"); done
+      order=("${kept[@]}")
+      list=$(printf '%s' "$skip" | grep -o . | sort -u | sed 's/^/J/' | tr '\n' ' ')
+      echo "Skipping ${list}— $([ -n "$saved" ] && [ "$use_saved" = 1 ] && echo "saved for the $th arm (arm calibrate-skip $arm none = clear · noskip = this run only)" || echo "this run only")"
+      echo "  skipped joints keep whatever number the board has — not a real angle until they are calibrated"
+      [ ${#order[@]} -gt 0 ] || { echo "✗ nothing left to calibrate"; exit 1; }
     fi
     need_port "$port" "$th"
     cat <<EOF
@@ -515,15 +628,22 @@ EOF
       "") ;;
       left|l|1|ซ้าย) right_hw=mock ;;
       right|r|2|ขวา) left_hw=mock ;;
-      *) echo "Usage: arm start [left|right]   (none = both arms, left/right = one arm, the other is simulated)"; exit 1 ;;
+      sim|mock|จำลอง) left_hw=mock; right_hw=mock ;;  # both simulated: MoveIt / programs without moving the robot
+      *) echo "Usage: arm start [left|right|sim]   (none = both arms, left/right = one arm, the other is simulated · sim = both simulated)"; exit 1 ;;
     esac
-    resolve_ports
+    if [ "$left_hw" = mock ] && [ "$right_hw" = mock ]; then
+      echo "Simulation only — no arm board is used, nothing on the robot moves (arm moveit / arm run move the simulated arms)"
+      echo "Simulated arms start at the rest pose, not where the real arms are · real arms later: Ctrl+C here, then arm start"
+      LEFT_TEENSY=""; RIGHT_TEENSY=""
+    else
+      resolve_ports
+    fi
     [ "$left_hw" = real ] && need_port "$LEFT_TEENSY" left
     [ "$right_hw" = real ] && need_port "$RIGHT_TEENSY" right
     # the zero trims in the board must match the file, or taught poses go to the wrong place (e.g. a reflashed board and a forgotten arm zero)
     [ "$left_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$LEFT_TEENSY" left || exit 1; trim_ok left; }
     [ "$right_hw" = real ] && { ros ros2 run ar_dual ar_zero.py "$RIGHT_TEENSY" right || exit 1; trim_ok right; }
-    save_ports  # for arm recal / reconnect while the other arm is running
+    [ "$left_hw" = real ] || [ "$right_hw" = real ] && save_ports  # for arm recal / reconnect while the other arm is running
     echo "Starting arm system (left=$left_hw ${LEFT_TEENSY:+@ $LEFT_TEENSY} · right=$right_hw ${RIGHT_TEENSY:+@ $RIGHT_TEENSY})"
     echo "Keep this window open, Ctrl+C stops · arms must be calibrated, or the system sees wrong positions"
     echo "One arm slipped/dropped: arm recal <arm> (recalibrate) or arm reconnect <arm> — the other arm keeps working"
@@ -689,6 +809,23 @@ EOF
     ros_tty ros2 run humanoi_base base_move "$1" "$2"
     ;;
 
+  wheel-speed)  # live wheel rpm + robot speed from the encoders while driving with the remote — humanoi_base/wheel_speed.py
+    if ! is_running "lib/humanoi_base/relay_bridge"; then
+      echo "✗ start the base first: arm base (another window, + arm lidar to drive on the floor)"; exit 1
+    fi
+    wheels=""; diam=0.150
+    for a in "$@"; do
+      case "$a" in
+        [FfRr][LlRr]) wheels+="${a^^}," ;;
+        [0-9]*) if [[ "$a" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                  diam=$(awk -v d="$a" 'BEGIN { printf "%.4f", (d > 1 ? d / 1000 : d) }')  # 150 (mm) or 0.15 (m)
+                else echo "Usage: arm wheel-speed [FL FR RL RR] [wheel diameter mm, default 150]"; exit 1; fi ;;
+        *) echo "Usage: arm wheel-speed [FL FR RL RR] [wheel diameter mm, default 150]"; exit 1 ;;
+      esac
+    done
+    ros_tty ros2 run humanoi_base wheel_speed --diameter "$diam" ${wheels:+--wheels "${wheels%,}"}
+    ;;
+
   mission)  # task sequence: pick -> fold arm -> wait for confirm (SWB) -> base drives -> place — humanoi_mission (config/missions.yaml)
     if is_running "lib/humanoi_base/rc_arm_trigger"; then
       echo "✗ arm remote is running (SWB would trigger a second program) — close that window first"; exit 1
@@ -704,20 +841,33 @@ EOF
       echo "✗ lidar guard is on but there's no lidar — the Mega blocks the wheels in every direction"
       echo "  Wheels lifted: restart as arm base noguard · on the floor: run arm lidar in another window"; exit 1
     fi
+    sides="left|right|front|rear|FL FR RL RR"
+    if [ "$cmd" = wheel-check ]; then usage="Usage: arm wheel-check [$sides]"
+    else usage="Usage: arm wheel-tune [back|both] [$sides] [target rpm] [seconds, e.g. 3s]"; fi
+    extra=()
+    wheels=""  # only these wheels spin, the rest stay stopped (base tilted onto one side)
+    for a in "$@"; do
+      case "$a" in
+        left|ซ้าย) wheels+="left," ;;
+        right|ขวา) wheels+="right," ;;
+        front|หน้า) wheels+="front," ;;
+        rear|หลัง) wheels+="rear," ;;
+        [FfRr][LlRr]) wheels+="${a^^}," ;;
+        *) [ "$cmd" = wheel-tune ] || { echo "$usage"; exit 1; }
+           case "$a" in
+             back|ถอย) extra+=(--back) ;;
+             both|สองทาง) extra+=(--both) ;;  # measure both directions once, then tune forward per wheel to the target
+             [0-9]*s) extra+=(--seconds "${a%s}") ;;  # e.g. 3s = spin 3 s then stop by itself (floor tuning) · both 3s = 3 out, 3 back
+             *[0-9]*) extra+=(--target "$a") ;;
+             *) echo "$usage"; exit 1 ;;
+           esac ;;
+      esac
+    done
+    [ -n "$wheels" ] && extra+=(--wheels "${wheels%,}")
     if [ "$cmd" = wheel-check ]; then
-      ros_tty ros2 run humanoi_base wheel_tune check
+      ros_tty ros2 run humanoi_base wheel_tune check "${extra[@]}"
       ros chown 1000:1000 /humanoi_ws/src/humanoi_base/config/base.yaml 2>/dev/null || true  # saved from the container = owned by root
     else
-      extra=()
-      for a in "$@"; do
-        case "$a" in
-          back|ถอย) extra+=(--back) ;;
-          both|สองทาง) extra+=(--both) ;;  # measure both directions once, then tune forward per wheel to the target
-          [0-9]*s) extra+=(--seconds "${a%s}") ;;  # e.g. 3s = spin 3 s then stop by itself (floor tuning) · both 3s = 3 out, 3 back
-          *[0-9]*) extra+=(--target "$a") ;;
-          *) echo "Usage: arm wheel-tune [back|both] [target rpm] [seconds, e.g. 3s]"; exit 1 ;;
-        esac
-      done
       ros_tty ros2 run humanoi_base wheel_tune tune "${extra[@]}"
     fi
     ;;
@@ -728,7 +878,10 @@ EOF
       [ -n "$arm" ] && [ $# -ge 2 ] || { echo "Usage: arm goto <left|right> <pose name>   (list the names with arm list)"; exit 1; }
       target="@$arm:$2"; what="$arm arm to pose '$2'"
     else
-      [ $# -ge 1 ] || { echo "Usage: arm run <program name>   (list the names with arm list)"; exit 1; }
+      [ $# -ge 1 ] || { echo "Usage: arm run <program name> [rounds | forever] [wait=s]   (list the names with arm list)"; exit 1; }
+      if [ $# -ge 2 ] && [[ "$2" =~ ^([0-9]+|forever)$ ]]; then  # arm run hello_pose 5 = arm loop hello_pose 5
+        exec bash "$0" loop "$@"
+      fi
       target="$1"; what="Playing program '$1'"
     fi
     need_player
@@ -738,6 +891,89 @@ EOF
       ros2 topic pub --once /arm/run std_msgs/msg/String \"{data: '$target'}\" >/dev/null; wait \$E" \
       | sed -n 's/^\(.*:ok\)$/  ✓ \1/p; s/^\(.*:\(error\|stopped\|rejected\).*\)$/  ✗ \1/p' \
       | grep . || echo "  ? no result within 10 minutes — check the arm player window"
+    ;;
+
+  raw)  # move only some joints straight on the Teensy, no arm system / calibration (ar_dual/scripts/ar_raw.py, config/raw_programs.yaml)
+    arm=$(arm_name "${1:-}")
+    if [ -z "$arm" ]; then
+      echo "Usage: arm raw <left|right> teach | program <name> <pose> wait=1 <pose> ... | list | <program> [rounds]"
+      echo "                                  | j2=20 j3=-30 hand=paper (offsets, or real angles with --abs)   [--joints 23]"
+      echo "  only J2/J3 by default · back to where the arm started at the end · poses = real angles: calibrate first"; exit 1
+    fi
+    shift
+    ros_tty ros2 run ar_dual ar_raw.py "$arm" "$@"
+    ;;
+
+  loop)  # play programs (and/or rps rounds) over and over, a set number of rounds — stops at the first failure / arm stop / SWD
+    items=(); rounds=""; pause=2
+    for a in "$@"; do
+      case "$a" in
+        wait=*) pause="${a#wait=}" ;;
+        forever|ไม่หยุด) rounds=0 ;;
+        *[!0-9]*) items+=("$a") ;;
+        *) rounds="$a" ;;
+      esac
+    done
+    if [ ${#items[@]} -eq 0 ] || [ -z "$rounds" ] || ! [[ "$pause" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      cat <<'EOF'
+Usage: arm loop <program|rps> [more ...] <rounds> [wait=seconds]
+  arm loop hello_pose 5                play hello_pose 5 times, 2 s apart
+  arm loop greet_wave rps 3 wait=5     each round: greet_wave, then one rock-paper-scissors round · 3 rounds, 5 s apart
+  arm loop hello_pose forever          until Ctrl+C / arm stop / SWD on the remote
+Stops by itself at the first item that doesn't finish OK (error, stopped, rejected) — nothing piles up
+EOF
+      exit 1
+    fi
+    need_player
+    need_no_trim_pending
+    check_items "${items[@]}" || { echo "✗ fix the items above first"; exit 1; }
+    if [[ " ${items[*]} " == *" rps "* ]] && ! is_running "lib/humanoi_games/rps_game"; then
+      echo "✗ 'rps' is in the loop but the game isn't running — start it first (another window): arm rps"; exit 1
+    fi
+    total=$([ "$rounds" = 0 ] && echo "∞" || echo "$rounds")
+    echo "Loop: ${items[*]} · $total rounds · ${pause} s between rounds — Ctrl+C / arm stop / SWD = stop"
+    # stop listener: an /arm/stop (arm stop, SWD on the remote) between two items has no program to cancel — catch it here
+    stopflag=/tmp/arm_loop_stop.$$; pidf=/tmp/arm_loop_stop_$$.pid; rm -f "$stopflag"
+    # flag only on a real message (echo exits 0): a listener that errors out / is killed must not stop the loop
+    ( ros bash -c "ros2 topic echo /arm/stop std_msgs/msg/Empty --once >/dev/null 2>&1 & P=\$!; echo \$P > $pidf; wait \$P" \
+        >/dev/null 2>&1 && touch "$stopflag" ) &
+    loop_cleanup() { ros bash -c "[ -f $pidf ] && kill \$(cat $pidf) 2>/dev/null; rm -f $pidf" >/dev/null 2>&1; rm -f "$stopflag"; }
+    # timeout: pub --once waits for a listener — no game running = /rps/stop would wait forever and Ctrl+C would hang here
+    trap 'echo; echo "Ctrl+C — stopping the arm + game"; ros timeout 3 ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}" >/dev/null 2>&1; \
+          ros timeout 3 ros2 topic pub --once /rps/stop std_msgs/msg/Empty "{}" >/dev/null 2>&1; loop_cleanup; \
+          echo "Done $done_rounds of $total rounds"; exit 130' INT
+    sleep 1.5  # listener subscribed before the first item
+    done_rounds=0; n=0
+    while [ "$rounds" = 0 ] || [ "$n" -lt "$rounds" ]; do
+      n=$((n + 1))
+      echo "── round $n/$total"
+      for item in "${items[@]}"; do
+        if [ -e "$stopflag" ]; then echo "✗ stop received (arm stop / SWD) — loop stopped"; break 2; fi
+        if [ "$item" = rps ]; then
+          line=$(ros bash -c "timeout 180 ros2 topic echo /rps/result --once --field data 2>/dev/null & E=\$!; sleep 1.5; \
+            ros2 topic pub --once /rps/play std_msgs/msg/Empty '{}' >/dev/null; wait \$E" | head -n1 | tr -d '\r')
+          echo "$line" | rps_result
+          case "${line##*:}" in ""|stopped|error*) echo "✗ rps didn't finish — loop stopped"; break 2 ;; esac
+        else
+          res=$(ros bash -c "timeout 600 ros2 topic echo /arm/done --once --field data 2>/dev/null & E=\$!; sleep 1.5; \
+            ros2 topic pub --once /arm/run std_msgs/msg/String \"{data: '$item'}\" >/dev/null; wait \$E" | head -n1 | tr -d '\r')
+          if [ "$res" = "$item:ok" ]; then echo "  ✓ $item"
+          else echo "  ✗ ${res:-$item: no result within 10 minutes} — loop stopped"; break 2; fi
+        fi
+      done
+      done_rounds=$n
+      if [ "$rounds" = 0 ] || [ "$n" -lt "$rounds" ]; then
+        end=$(( $(date +%s%3N) + $(awk "BEGIN { print int($pause * 1000) }") ))
+        while [ "$(date +%s%3N)" -lt "$end" ]; do
+          [ -e "$stopflag" ] && { echo "✗ stop received (arm stop / SWD) — loop stopped"; break 3; }
+          sleep 0.2
+        done
+      fi
+    done
+    trap - INT
+    loop_cleanup
+    echo "Done $done_rounds of $total rounds"
+    [ "$done_rounds" = "$rounds" ] || [ "$rounds" = 0 ] || exit 1
     ;;
 
   greet)  # greeter: someone facing the robot up close -> play a random program from the list (humanoi_vision/greeter)
@@ -768,7 +1004,8 @@ EOF
           ros2 topic pub --once /rps/play std_msgs/msg/Empty '{}' >/dev/null; wait \$E" | rps_result
         ;;
       stop)
-        ros ros2 topic pub --once /rps/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Game stop sent"
+        ros timeout 5 ros2 topic pub --once /rps/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Game stop sent" \
+          || echo "✗ nothing listening on /rps/stop — the game isn't running"
         ;;
       ""|camera|random|topic|nohand|*:=*)
         player=camera; hand=true; extra=()
@@ -798,6 +1035,8 @@ EOF
 Usage: arm rps [camera|random|topic] [nohand] [name:=value ...]   start the game (keeps running)
        camera = read the player's hand by camera (default) · random = random player (test) · nohand = no real hand
        Tunable, e.g. pump_deg:=4 (joint 1 wind-up: 5° = 8.6 s, 4° = 7.7, 3° = 6.7) · robot_choice:=rock
+       Player = the hand nearest the camera (depth) · max_distance:=1.5 hands farther away (m) are ignored, 0 = off
+       · rival_gap:=0.25 another hand this close to the player's distance = "one player only" warning on the game screen
      arm rps play                           play 1 round, wait for the end and report the result
      arm rps stop                           stop the game midway
 EOF
@@ -814,6 +1053,36 @@ EOF
       echo "  or use the camera that's already open: arm tray camera:=false"; exit 1
     fi
     ros_tty ros2 launch humanoi_vision tray.launch.py "$@"
+    ;;
+
+  yolo)  # camera + YOLO object detection + 3D position from depth (humanoi_vision yolo.launch.py) — view /yolo/image/compressed
+    # Pi: the Hailo card's server (systemd hailo-yolo-server) is already running · notebook/PC: start scripts/gpu_yolo_server.py
+    # on this machine's GPU (one-time install: bash ~/Humanoi/scripts/setup_gpu_yolo.sh) — stops again when this window closes
+    if is_running "lib/humanoi_vision/yolo_node"; then
+      echo "✗ YOLO already running"; exit 1
+    fi
+    extra=()
+    if is_running "lib/astra_camera/astra_camera_node"; then  # camera already open (arm rps / tray) — share it, don't open it twice
+      echo "Camera already running — using it (camera:=false)"; extra=(camera:=false)
+    fi
+    srv_pid=""
+    if [ ! -e /dev/hailo0 ] && ! (exec 3<>/dev/tcp/127.0.0.1/5555) 2>/dev/null; then
+      py="$HOME/humanoi-yolo/bin/python"
+      [ -x "$py" ] && "$py" -c 'import ultralytics' 2>/dev/null \
+        || { echo "✗ no Hailo card and YOLO isn't installed on this machine — once: bash ~/Humanoi/scripts/setup_gpu_yolo.sh"; exit 1; }
+      model="${YOLO_MODEL:-yolo11m.pt}"
+      echo "No Hailo card — YOLO on this machine's GPU ($model) · log: /tmp/gpu_yolo_server.log"
+      "$py" "$HOME/Humanoi/scripts/gpu_yolo_server.py" --model "$model" > /tmp/gpu_yolo_server.log 2>&1 &
+      srv_pid=$!
+      trap '[ -n "$srv_pid" ] && kill "$srv_pid" 2>/dev/null' EXIT
+      for _ in $(seq 60); do
+        grep -q "^Ready" /tmp/gpu_yolo_server.log 2>/dev/null && break
+        kill -0 "$srv_pid" 2>/dev/null || { echo "✗ YOLO server stopped:"; tail -5 /tmp/gpu_yolo_server.log; exit 1; }
+        sleep 1
+      done
+      grep -E "^(Model loaded|Ready)" /tmp/gpu_yolo_server.log
+    fi
+    docker exec -it "$C" /entrypoint.sh ros2 launch humanoi_vision yolo.launch.py "${extra[@]}" "$@"
     ;;
 
   tray-teach)  # shortcut tray-pick teaching: touch poses to find the camera direction + the real grasp pose (humanoi_vision tray_teach)
@@ -890,7 +1159,8 @@ EOF
     ;;
 
   stop)
-    ros ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Stop sent (all arms)"
+    ros timeout 5 ros2 topic pub --once /arm/stop std_msgs/msg/Empty "{}" >/dev/null && echo "Stop sent (all arms)" \
+      || echo "✗ nothing listening on /arm/stop — the program player isn't running (arm player)"
     ;;
 
   list)
@@ -955,7 +1225,7 @@ sys.exit(0 if sys.argv[2] in (d.get("shows") or {}) else 1)' \
     [ $# -ge 2 ] || { cat <<'EOF'
 Usage: arm program <program name> <step1> <step2> ...
   Each step = <left arm>/<right arm>[/<left hand>[/<right hand>]]   use - for no move   wait=seconds = wait
-  Hand gestures: rock paper scissors point like windup victory nonono relax
+  Hand gestures: rock paper scissors point like windup victory nonono relax · fun: rockon count ripple beckon two three
   Arm and hand in one step move together — arm first, then close the hand: split into act1/- then -/-/rock
   e.g.  arm program pick2 act1/act1 act2/- act3/act2 -/act3 wait=1.0 rest/rest
         arm program grab act1/- -/-/rock act2/-/paper
@@ -1211,7 +1481,9 @@ EOF
         else note "$side hand board ($serial) not plugged in"; fi
       done < <(sed -nE 's/^([a-z]+): *\{ *board: *([A-Za-z0-9]+).*/\1 \2/p' "$boards")
     fi
-    [ -e /dev/hailo0 ] || note "Hailo AI card not detected — YOLO unavailable (arm/hand demos don't need it)"
+    if [ -e /dev/hailo0 ]; then :
+    elif "$HOME/humanoi-yolo/bin/python" -c 'import ultralytics' 2>/dev/null; then pass "YOLO on this machine's GPU (arm yolo)"
+    else note "no Hailo card / GPU YOLO — YOLO unavailable (arm/hand demos don't need it) · notebook: bash scripts/setup_gpu_yolo.sh"; fi
 
     echo "Robot data (poses, trims, calibration)"
     if [ -f "$H/.site_data_synced" ]; then

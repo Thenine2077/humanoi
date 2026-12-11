@@ -73,6 +73,11 @@ Per-finger calibration values: **fully open** (curl when open), **fully closed**
 | `point` | fully open | fully closed | fully closed | fully closed | Finger wag |
 | `victory` (animated) | scissors ↔ closed 3 times | | | | — (no longer used by the game) |
 | `nonono` (animated) | point, then wag ±35° 3 times | | | | Robot wins / player's hand not seen |
+| `rockon` 🤘 | open + spread 15° | fully closed | open − spread 15° | fully closed | Programs (greeting) |
+| `two` / `three` | fully open | fully open | closed / open | fully closed | Counting |
+| `count` (animated) | fist → 1 → 2 → 3 → 4 (thumb last), 0.45 s each | | | | Programs (greeting) |
+| `ripple` (animated) | open hand, each finger dips half way in turn index → thumb → index | | | | Programs (greeting) — while the arm waves |
+| `beckon` (animated) | point, then index curls in and out 3 times ("come here") | | | | Programs (greeting) |
 
 ### hand_calibrate — finger-by-finger calibration
 
@@ -113,7 +118,7 @@ arm hand-teach                # on the Pi · close arm player / arm rps / arm ha
 | `list` · `del <name>` · `q` | List taught gestures · delete · quit (fingers go limp) |
 
 - Starts from whatever gesture the hand is holding at launch · the prompt shows `index curl +20 tilt +4` for the selected finger (`(free)` = finger is limp)
-- **Same name as a built-in gesture** (`rock` `paper` `scissors` `point` `like` `windup` `victory` `nonono` `fist`) = **replaces the built-in** everywhere, including the rock-paper-scissors game · `del` that name = back to the computed gesture · taught `victory` / `nonono` are static gestures
+- **Same name as a built-in gesture** (`rock` `paper` `scissors` `point` `like` `windup` `victory` `nonono` `fist` `rockon` `two` `three` `count` `ripple` `beckon`) = **replaces the built-in** everywhere, including the rock-paper-scissors game · `del` that name = back to the computed gesture · taught `victory` / `nonono` / `count` / `ripple` / `beckon` are static gestures
 - New names (e.g. `ok`, `wave1`) can be used in `arm program` / `arm hand` right away · a gesture still used in a program can't be deleted
 - Stored in `programs.yaml` (`hand_poses` section — raw servo degrees for IDs 1-8), the same file as the arm poses · `arm list` shows them too
 - The hand controller rereads the file on every command — after teaching more gestures there's **no need to restart** `arm player` / the game
@@ -131,7 +136,7 @@ arm hand-teach                # on the Pi · close arm player / arm rps / arm ha
 arm program <name> <left arm>/<right arm>[/<left hand>[/<right hand>]] ...     (- = don't move, wait=seconds = wait)
 ```
 
-Hand gestures: `rock` `paper` `scissors` `point` `like` `windup` `victory` `nonono` `fist` `relax` + your taught gestures (`arm hand-teach`)
+Hand gestures: `rock` `paper` `scissors` `point` `like` `windup` `victory` `nonono` `fist` `rockon` `two` `three` `count` `ripple` `beckon` `relax` + your taught gestures (`arm hand-teach`)
 
 ```bash
 arm player                                       # window 2 (includes the hand controller) · nohand = no real hand attached
@@ -142,7 +147,7 @@ arm run grab
 ```
 
 - Arm and hand in the same step **move together** — if you want the arm to arrive first and then the hand to close, split it into two steps (`act1/-` then `-/-/rock`)
-- The next step waits until the arm arrives and the hand gesture finishes (static gestures 0.6 s, `victory` / `nonono` 1.8 s)
+- The next step waits until the arm arrives and the hand gesture finishes (static gestures 0.6 s, `victory` / `nonono` 1.8 s, `ripple` 1.9 s, `count` 2.0 s, `beckon` 2.4 s)
 - The **right hand** slot is ready for a second hand (topic `/right_hand/gesture`) — there's no second hand yet, so it warns and skips
 - Old programs (`<left arm>/<right arm>`) work as before · in `programs.yaml` a step looks like `{left: act1, right: still, left_hand: rock}`
 

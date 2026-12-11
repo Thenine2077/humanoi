@@ -34,6 +34,7 @@ import json
 import socket
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -318,8 +319,13 @@ class YoloNode(Node):
                 client = None
                 continue
 
-            dets = self._detections(reply["dets"], box)
-            self._add_3d(dets, msg, depth_msg)
+            try:
+                dets = self._detections(reply["dets"], box)
+                self._add_3d(dets, msg, depth_msg)
+            except Exception as e:  # one bad frame must not kill this thread (19 Nov: the loop died, node stayed up publishing nothing)
+                self.get_logger().error(f"frame skipped — {type(e).__name__}: {e}\n{traceback.format_exc()}",
+                                        throttle_duration_sec=5.0)
+                continue
             now = time.monotonic()
             fps, t_prev = 0.9 * fps + 0.1 / max(now - t_prev, 1e-3), now
             hailo_ms += reply["ms"]
@@ -339,10 +345,12 @@ class YoloNode(Node):
                     if self.show:  # all window calls stay in this thread (Qt)
                         cv2.imshow("YOLO (Ctrl+C in terminal to quit)", cv2.resize(img, (960, 720)))
                         cv2.waitKey(1)
-            except Exception:  # Ctrl+C closes the context before stop() is called — publishing in between raises
-                if self._running:
-                    raise
-                break
+            except Exception as e:  # Ctrl+C closes the context before stop() is called — publishing in between raises
+                if not self._running or not rclpy.ok():
+                    break
+                self.get_logger().error(f"frame not published — {type(e).__name__}: {e}\n{traceback.format_exc()}",
+                                        throttle_duration_sec=5.0)
+                continue
 
             now = time.monotonic()
             if now - t0 >= 5.0:
