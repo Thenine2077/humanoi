@@ -4,9 +4,9 @@ A stand-in for the Raspberry Pi: an x86-64 notebook with **Ubuntu 24.04** runs t
 and the same robot data as the Pi. Arms, hands, base, lidar and camera all work. The only thing missing is YOLO object
 detection, because it needs the Pi's Hailo card.
 
-Why this exists: since 13 Nov 2026 the rebuilt Pi drops every USB device 1–3 s after it connects. This happens on all
-ports and on both USB controllers, and it survived a full power cut. The same boards and cables stay connected on the PC,
-and no software on the Pi touches the ports. The cause is still unknown.
+Why this was written: from 13 Nov 2026 the rebuilt Pi dropped the arm boards' USB within seconds. On 11 Dec the cause
+turned out to be the USB cables (short good cables fix it, see `HANDOFF.md` section 0), so the Pi can drive the robot
+again. A notebook remains an alternative, e.g. when the Pi is unavailable.
 
 ---
 

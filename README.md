@@ -157,12 +157,12 @@ Every arm feature is tested end to end with the simulated arms before going onto
 
 ---
 
-## Status and next steps (as of 16 Nov 2026)
+## Status and next steps (as of 11 Dec 2026)
 
 | | Work |
 |---|---|
 | ✅ Working | Base on remote/ROS with wheel encoders, distance driving and a lidar guard in the Mega · SLAM · Both arms on ROS + MoveIt, each with its own controller · Step-by-step calibration that is safe with the hands mounted · Joint zero trims on both arms · Two hands, each bound to its own board · Dual-arm + hand gesture programs · Rock-paper-scissors game + HUD · Camera-guided tray pick (left arm) · YOLO on Hailo · Show/demo mode from the remote · Code sync that never overwrites data taught on the robot · Printable operator manual · Arm firmware v4 (J1 gearbox ratio stored on the board, longer J6 switch search) · Arms and wheels straight from Windows Python (`tools/pc_demo`) |
-| 🔧 In progress | The rebuilt Pi drops the arm boards' USB within seconds (the same boards are stable on a PC; cause under investigation) — the robot moves to an Ubuntu notebook running the same image meanwhile · Greet show: passes its tests on simulated arms, not yet run with people · Right arm: new 139:1 J1 motor fitted, step pulses not yet reaching its driver — the left arm is the show arm meanwhile |
+| 🔧 In progress | Moving every board on the Pi to short USB cables — long cables made the arm boards drop on the Pi 5 (found 11 Dec) · Stop J6 moving by itself when an arm's USB link is lost · Greet show: passes its tests on simulated arms, not yet run with people · Right arm: new 139:1 J1 motor fitted, step pulses not yet reaching its driver — the left arm is the show arm meanwhile |
 | ⏭️ Next | Greet show on the real robot, tune the face distance and cooldown · Two-arm demos once the right arm is back · Re-teach the heavy left-arm poses flagged by `arm j1-load` · Balance wheel speeds in reverse |
 
 Taking over the project? Start with [`docs/HANDOFF.md`](docs/HANDOFF.md).

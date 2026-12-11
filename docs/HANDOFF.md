@@ -3,30 +3,42 @@
 What someone (a person or an AI assistant) taking over Humanoi needs to know: where things live, how code and robot data
 move, the hardware state, the safety rules learned the hard way, known gotchas, and the open work.
 
-Last recorded work: **16 Nov 2026** (section 0 below) · the rest was written 11 Nov 2026. Hardware changes faster than these
+Last recorded work: **11 Dec 2026** (section 0 below) · the rest was written 11 Nov 2026. Hardware changes faster than these
 notes — confirm anything marked "as of" with the owner before relying on it.
 
 ---
 
-## 0. Where things stand (16 Nov 2026) — work is moving to a notebook
+## 0. Where things stand (11 Dec 2026)
 
-**The Pi can't hold the arms' USB**, so the robot is being moved to a notebook. What is known:
+**The Pi's USB drops are solved: it was the USB cables.** From 13 Nov the rebuilt Pi dropped the arm boards within 0–3 s
+or never enumerated them, while the same boards and cables stayed connected to the PC. On 11 Dec a short, known-good data
+cable fixed it: a bare ESP32 and then the left Teensy stayed connected to the Pi (`arm ports`: seq4 · left). The Pi 5's
+ports tolerate a weak signal from a long or poor cable much less than the PC's do.
 
-- Boards wired into the arms (both Teensys, the CH340 Nano) connect to the Pi and drop 0–3 s later, on every port, with
-  the arm power off too, through a self-powered hub too, and after a full power cut. The Pi's supply is the official
-  adapter and reads fine (5.15 V, never throttled, no over-current). A mouse and an empty hub stay connected.
-- The same boards and cables are stable on the PC: jog, calibrate and firmware flashing all work there.
-- No software on the Pi touches the ports (no process opens them, no udev rule, ModemManager / brltty off).
-- **Untested suspect: a ground / leakage difference** between the arm's 24 V supply and the Pi (the Pi's adapter has no
-  earth, the PC does). Tests not run yet: unplug the arm supply from the wall and plug the Teensy into the Pi; AC volts
-  between the Pi's USB shell and the arm GND; tie the two GNDs before plugging USB. Until this is understood, measure
-  before connecting the arms to any new computer (section 4).
+Ruled out on the way (all tested): the Pi's power (official adapter, 5.15 V, never throttled, no over-current), software on
+the Pi (nothing opens the ports, no udev rule, ModemManager / brltty off, new devices authorized), the arm loading the USB
+5 V (drops with the arm supply unplugged from the wall, and the PC powers the same board fine), leakage from the arm's
+24 V adapter (same test), dead Pi ports (a wireless-mouse dongle works on all four).
 
-**Three ways to run the robot now**
+**What this means**
+
+- Use short, good cables (thick, shielded) for every board on the Pi. If the arms sit far from the Pi, put a self-powered
+  USB hub near them, short cables from the hub to each board, and one good cable from the hub to the Pi.
+- The Pi can drive the robot again — the notebook ([`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md)) is no longer required, only an
+  alternative. Re-check each board on its new cable: right Teensy, Nano, Mega, lidar, Astra camera, both hand boards.
+- The Pi got a new address from DHCP after a restart; find it with `hostname -I` on the Pi or the router's list.
+- **Still open — J6 runs away when the USB link is lost with the arm powered** (seen on the PC and on the Pi, and the arm
+  "moved by itself" when the first Pi died on 19 Oct). Most likely the Teensy is powered from USB only, so without USB
+  its STEP/DIR lines float (not measured yet). Fix before shows: power the Teensy from the arm's 5 V (VIN) and cut its VUSB–VIN pad, or pull the J6 driver's
+  enable off when the Teensy is unpowered. Reproduce it safely by switching the arm on with the USB already unplugged —
+  never unplug USB from a powered arm.
+
+**Ways to run the robot**
 
 | Way | Covers | Guide |
 |---|---|---|
-| Ubuntu 24.04 notebook, same Docker image + `arm` CLI | everything except YOLO (no Hailo) — **needed for the greet show** | [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md) |
+| Raspberry Pi (as designed), short USB cables | everything, YOLO on the Hailo card | this file, [`PI_REBUILD.md`](PI_REBUILD.md) |
+| Ubuntu 24.04 notebook, same Docker image + `arm` CLI | everything except YOLO (no Hailo) | [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md) |
 | Windows + WSL (`scripts/arm_pc.sh`) | arms with RViz/MoveIt/teach/calibrate; hands simulated; no base, lidar, camera | header of `arm_pc.sh` |
 | Windows Python only (`tools/pc_demo/pc_demo.py`) | arms (wiggle, taught poses, programs, keyboard teach) + wheels; no hands, no lidar guard | header of `pc_demo.py` |
 
@@ -48,10 +60,10 @@ notes — confirm anything marked "as of" with the owner before relying on it.
 
 **Next, in order**
 
-1. Notebook: install Ubuntu 24.04, follow `NOTEBOOK_HOST.md` (its last section is a prompt for an AI assistant there).
-   The image has to be built there once (it now includes `opencv-data` for the greeter).
-2. Do the 0 V / AC ground measurements before the first arm USB connection to the notebook.
-3. `arm check` → calibrate left → `arm up greet left <programs>` and tune the greeter with people in front of the camera.
+1. Short cables for every board on the Pi, then `arm check` — every USB line should pass.
+2. Fix the J6 runaway (above) before running shows.
+3. Sync the code to the Pi and rebuild its image once (`opencv-data` for the greeter is new), then calibrate left →
+   `arm up greet left <programs>` and tune the greeter with people in front of the camera.
 4. Right arm J1: step pulses don't reach the new SERVO42C (driver's own Cal turns the motor; the board's JG is 139) —
    wiring between the Teensy board and the driver's Stp/Dir/En is the open question.
 5. After every teaching session pull the robot data back and commit it (it lives on whichever machine drives the arms).
@@ -88,10 +100,8 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 
 - **12 Nov 2026: the Pi's SD card died** and nothing could be recovered from it. Rebuild with [`PI_REBUILD.md`](PI_REBUILD.md).
   The robot data in the repos is from the last pull (26–29 Oct); anything taught on the Pi after that is lost.
-- **13 Nov 2026: the rebuilt Pi drops every USB device 1–3 s after it connects** — all ports, both controllers, survives a
-  power cut; the same boards and cables stay connected on the PC, and no Pi software touches the ports. Cause unknown
-  (16 Nov: only boards wired into the arms drop, a mouse stays — details and the untested ground suspect in section 0).
-  Stand-in: an Ubuntu 24.04 notebook running the same image and `arm` CLI — [`NOTEBOOK_HOST.md`](NOTEBOOK_HOST.md).
+- **13 Nov – 11 Dec 2026: the rebuilt Pi dropped the arm boards' USB** — caused by the USB cables; short good cables fix
+  it (section 0).
 
 - **Left arm = the working show arm.** Calibrated, zero trims set, camera/tray grasp taught, rock-paper-scissors poses taught.
   Some poses load J1 more than the calibration sweep does (`arm j1-load`): rps_ready ~101 %, lose_pose / wave ~105–107 %,
@@ -123,6 +133,8 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
   Before connecting the arms to a new computer, measure 0 V between USB 5 V and GND on the arm's cable with the arm powered and
   the computer disconnected.
 - Cutting arm power lets J1 drop — support the arm or park it first.
+- Losing the USB link with the arm powered makes J6 spin by itself (Teensy powered from USB only) — keep the arm USB
+  cables secured, and see section 0 for the fix.
 - `arm run` / `arm goto` don't check collisions (not even arm against arm); only Plan in MoveIt does. Try new programs slowly.
 - J1 belt slip comes from load (arm stretched out), not speed. Arm speed is capped at 0.19 rad/s; the board's J1 cap comes from
   `ar_dual/config/joint_speed.yaml`. Record any slip or hit with `arm broke ...` so it can be analysed later.
@@ -142,6 +154,8 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 - The hand bus baud once reverted to 250000; the Pi tools auto-detect it, Windows tools need `--baud 250000`.
 - The Pi has no RTC: right after boot the clock is wrong until NTP syncs, and apt inside a Docker build then fails with
   "Release file not valid yet". Check `timedatectl` first.
+- USB cables matter on the Pi 5: a long or poor cable that works on a PC can make a board drop within seconds or never
+  enumerate on the Pi (Dec 2026). Use short shielded cables or a powered hub near the arms.
 - The SD card fills up easily. Core dumps are off (`ulimits: core: 0` in compose); guvcview with a dropped Astra camera writes
   GBs into `~/.xsession-errors`; `sudo apt-get clean` frees `/var/cache/apt`.
 - Files written from inside the container are root-owned on the Pi; the sync script chowns them before copying.
@@ -157,8 +171,8 @@ Running ROS by hand: non-interactive `docker exec` needs `/entrypoint.sh` in fro
 ## 6. Open work, roughly in priority order
 
 1. Right arm: fit the J1 motor → direction check → calibrate → re-trim J5 → re-teach poses → two-arm demos.
-2. Rebuild the Pi on a new SD card (`docs/PI_REBUILD.md`) — the fresh image build also ends the runtime-installed-packages
-   problem below — then `arm check`, and pull robot data back after every teaching session.
+2. Pi rebuilt (Nov 2026); its USB drops were the cables (Dec 2026) — move every board to a short cable, `arm check`, and
+   pull robot data back after every teaching session. Fix the J6 runaway on USB loss (section 0).
 3. Run demo mode (`arm up demo ...`) on the real arms. `arm up` needs tmux (`arm check` reports it; install with
    `sudo apt install tmux`). Set up the event network with `scripts/show-net.sh` (needs the owner's Wi-Fi and sudo).
 4. Re-teach the left-arm poses above the J1 load reference.
